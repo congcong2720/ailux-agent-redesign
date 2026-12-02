@@ -13,6 +13,7 @@ import { ProjectPanel } from "@/components/ProjectPanel";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { AgentPreferencePanel, ResourcePanel, TEMPLATES } from "@/components/ResourcePanel";
 import { TaskCancellation } from "@/components/TaskCancellation";
+import { MonitorFlowGraph } from "@/components/MonitorFlowGraph";
 import { ReportRating } from "@/components/ReportRating";
 import { SidePanelEmptyState } from "@/components/SidePanelEmptyState";
 import { StreamingAgentTurn, type StreamVariant } from "@/components/StreamingAgentTurn";
@@ -96,6 +97,7 @@ type LocalizedText = {
 
 type PlanStep = {
   id: string;
+  dependsOn?: string[];
   title: LocalizedText;
   waiting: LocalizedText;
   detail: LocalizedText;
@@ -5340,6 +5342,14 @@ function MonitorPanelContent({
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-[13px] font-semibold text-slate-700">{lang === "zh" ? "节点日志" : "Step logs"}</p>
           <div className="flex items-center gap-3 text-[11px] text-[#5266b2]"><span>{doneCount}/{steps.length}</span><button onClick={() => toast.success(lang === "zh" ? "节点状态已刷新" : "Node states refreshed")} className="inline-flex items-center gap-1"><RefreshCw className="h-3.5 w-3.5" />{lang === "zh" ? "刷新" : "Refresh"}</button></div>
+        </div>
+        <div className="mb-3">
+          <MonitorFlowGraph lang={lang}
+            nodes={steps.map((step, index) => ({ id: step.id, title: pick(lang, step.title), status: step.status, model: getStepExecutionMeta(step, index, lang).modelName, detail: pick(lang, step.detail), ...getStepTiming(step, index, lang), onLog: () => setSelectedStepLog({ step, index }) }))}
+            edges={steps.some(step => step.dependsOn !== undefined)
+              ? steps.flatMap(step => (step.dependsOn ?? []).map(from => ({ from, to: step.id })))
+              : getFlowEdges(steps.length).map(edge => ({ from: steps[edge.from].id, to: steps[edge.to].id, dashed: edge.dashed }))}
+          />
         </div>
         <div className="space-y-2">
           {steps.map((step, index) => {
