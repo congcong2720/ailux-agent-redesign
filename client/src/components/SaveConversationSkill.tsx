@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -7,6 +7,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import type { UserResource } from "@/contexts/ProjectContext";
+import { buildSkillPackage, scriptFilesFromContent, saveSkillSource, deleteSkillSource, type SkillAttachment } from "@/lib/skillPackage";
+import { skillVersion } from "@/lib/skillVersions";
 import { useProject } from "@/contexts/ProjectContext";
 import { toast } from "sonner";
 
@@ -16,6 +19,9 @@ export type ConversationSkillDraft = {
   source: string;
   description?: string;
   flow?: { title: string; stepCount: number };
+  files?: SkillAttachment[];
+  baseResource?: UserResource;
+  changeSummary?: string;
 };
 
 export function isSaveSkillRequest(text: string) {
@@ -75,7 +81,8 @@ export function SaveConversationSkill({
   onClose: () => void;
   onView: () => void;
 }) {
-  const { addUserResource } = useProject();
+  const { addUserResource, saveUserResourceVersion } = useProject();
+  const generation = useRef(0);
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
   const [description, setDescription] = useState("");
@@ -84,6 +91,7 @@ export function SaveConversationSkill({
   const [contentEditing, setContentEditing] = useState(false);
   const t = (zh: string, en: string) => (lang === "zh" ? zh : en);
   useEffect(() => {
+    generation.current++;
     setName(draft?.name || "");
     setContent(draft?.content || "");
     setDescription(draft?.description || "");
@@ -97,13 +105,13 @@ export function SaveConversationSkill({
     <Dialog
       open={!!draft}
       onOpenChange={open => {
-        if (!open) onClose();
+        if (!open && !saving) onClose();
       }}
     >
       <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden rounded-2xl sm:max-w-[600px]">
         <DialogHeader>
           <DialogTitle>
-            {draft?.flow
+            {draft?.baseResource ? t("确认保存新版本", "Save new version") : draft?.flow
               ? t("将当前流程保存为 Skill", "Save current workflow as Skill")
               : t(
                   "将对话内容保存为 Skill",
@@ -121,6 +129,8 @@ export function SaveConversationSkill({
           {t("来源：", "Source: ")}
           {draft?.source}
         </p>
+        <p className="text-[12px] text-[#161FAD]">{draft?.baseResource ? (draft.baseResource.owner === "mine" ? "v" + skillVersion(draft.baseResource) + " → v" + (skillVersion(draft.baseResource) + 1) : t("保存为我的副本 v1", "Save as my copy v1")) : t("新建版本 v1", "New version v1")} · {t("旧版本与已添加的内容保持不变", "Existing versions remain unchanged")}</p>
+        {(draft?.files?.length || draft?.baseResource?.sourcePackage || /```(?:python|py|javascript|js|typescript|ts|bash|sh)/i.test(draft?.content ?? "")) ? <p className="text-[12px] leading-6 text-slate-500">{t("已有脚本和配套文件随 Skill 包保存，无需再次生成。", "Existing scripts and supporting files are retained without regeneration.")}{draft?.files?.length ? "（" + draft.files.length + t(" 个文件）", " files)") : ""}</p> : null}
         {draft?.flow && (
           <div className="rounded-xl border border-slate-200 p-3 text-[12px] leading-6 text-slate-600">
             <p className="font-medium text-[#070261]">
@@ -128,15 +138,15 @@ export function SaveConversationSkill({
             </p>
             <p>
               {t(
-                "保存当前流程定义与默认说明；本次文件、运行状态和历史结果不会一并保存。变化的输入在下次调用时提供。",
-                "Saves the current definition. Files, run status and past results are excluded. Variable inputs are provided at invocation."
+                "保存当前流程定义与默认说明；本次输入文件、运行状态和历史结果不会一并保存；流程引用的已有脚本和配套文件随包保留。变化的输入在下次调用时提供。",
+                "Saves the current definition and existing supporting scripts. Variable inputs, run status and past results are excluded."
               )}
             </p>
           </div>
         )}
         <form
           className="flex min-h-0 flex-1 flex-col"
-          onSubmit={e => {
+          onSubmit={async e => {
             e.preventDefault();
             if (saving) return;
             if (!name.trim() || !description.trim() || !content.trim()) {
@@ -149,18 +159,18 @@ export function SaveConversationSkill({
               return;
             }
             setSaving(true);
+            const saveGeneration = generation.current;
+            let sourceId: string | undefined;
             try {
-              const resource = addUserResource({
-                kind: "tool",
-                name: name.trim(),
-                description: description.trim(),
-                content: content.trim(),
-                category: "个人资源",
-                owner: "mine",
-                permission: "private",
-                sharedWith: [],
-                steps: draft?.flow?.stepCount,
-              });
+              const bundle = await buildSkillPackage({ name: name.trim(), description: description.trim(), content: content.trim(), sourcePackage: draft?.baseResource?.sourcePackage }, draft?.files ?? scriptFilesFromContent(content));
+              if (saveGeneration !== generation.current) return;
+              sourceId = crypto.randomUUID();
+              await saveSkillSource(sourceId, bundle.file);
+              if (saveGeneration !== generation.current) { await deleteSkillSource(sourceId); return; }
+              const sourcePackage = { ...bundle.parsed.source, id: sourceId };
+              const resource = draft?.baseResource
+                ? saveUserResourceVersion(draft.baseResource, content.trim(), sourcePackage, draft.changeSummary ?? "通过对话修改")
+                : addUserResource({ kind: "tool", name: name.trim(), description: description.trim(), content: content.trim(), fileName: bundle.file.name, sourcePackage, category: "个人资源", owner: "mine", permission: "private", sharedWith: [], steps: draft?.flow?.stepCount });
               onClose();
               toast.success(
                 t("已保存 Skill：", "Skill saved: ") + resource.name,
@@ -172,9 +182,10 @@ export function SaveConversationSkill({
                 }
               );
             } catch {
+              if (sourceId) { try { await deleteSkillSource(sourceId); } catch { /* Retry cleanup later. */ } }
               setError(
                 t(
-                  "保存失败，内容已保留，请重试。",
+                  "保存失败或来源版本已变化，内容已保留；请重新查看版本后重试。",
                   "Save failed. Your content is retained."
                 )
               );
@@ -189,6 +200,7 @@ export function SaveConversationSkill({
                 aria-label={t("Skill 名称", "Skill name")}
                 className={field}
                 maxLength={100}
+                readOnly={!!draft?.baseResource}
                 value={name}
                 onChange={e => {
                   setName(e.target.value);
@@ -211,6 +223,7 @@ export function SaveConversationSkill({
                 )}
                 className={field}
                 maxLength={300}
+                readOnly={!!draft?.baseResource}
                 value={description}
                 onChange={e => setDescription(e.target.value)}
               />
@@ -222,13 +235,7 @@ export function SaveConversationSkill({
                   <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-[#F8FAFF] p-3 text-[12px] leading-6 text-slate-600">
                     {content}
                   </pre>
-                  <button
-                    type="button"
-                    onClick={() => setContentEditing(true)}
-                    className="w-fit text-[11px] text-[#161FAD]"
-                  >
-                    {t("调整内容", "Edit content")}
-                  </button>
+                  <p className="text-[11px] text-slate-400">{t("正文只读；需要调整时请返回对话说明修改要求。", "Read-only. Return to the conversation to request changes.")}</p>
                 </>
               )}
               {contentEditing && (
@@ -255,7 +262,7 @@ export function SaveConversationSkill({
             </p>
           )}
           <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-slate-100 pt-4">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
               {t("取消", "Cancel")}
             </Button>
             <Button
@@ -263,7 +270,7 @@ export function SaveConversationSkill({
               disabled={saving}
               className="bg-[#161FAD] hover:bg-[#070261]"
             >
-              {t("确认保存 Skill", "Save Skill")}
+              {draft?.baseResource ? t("保存新版本", "Save new version") : t("确认保存 Skill", "Save Skill")}
             </Button>
           </div>
         </form>

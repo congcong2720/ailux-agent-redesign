@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, zipSync, unzipSync, strFromU8 } from "fflate";
 test.use({ channel: process.env.PLAYWRIGHT_CHANNEL });
 const markdown =
   "---\nname: 个人结构检查\ndescription: 用于检查结构输入并整理评分。\nversion: 1.2.0\n---\n\n## 输入\n结构文件\n\n## 执行说明\n检查输入并调用工具\n\n## 输出\n评分结果\n\n## 依赖工具\n- Rosetta";
@@ -32,7 +32,7 @@ test("upload starts with a file, readonly review, save, reuse, edit and delete",
     animations: "disabled",
   });
   await dialog.getByLabel("上传资源文件").setInputFiles({
-    name: "SKILL.md",
+    name: "结构检查.md",
     mimeType: "text/markdown",
     buffer: Buffer.from(markdown),
   });
@@ -53,22 +53,25 @@ test("upload starts with a file, readonly review, save, reuse, edit and delete",
     .click();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByText("个人结构检查", { exact: true }).click();
+  await page.getByText("依赖工具", { exact: true }).click();
   await expect(page.getByText("Rosetta", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
-  await page.getByLabel("内容", { exact: true }).fill("修改后的结构检查内容");
+  await page.getByRole("button", { name: "编辑信息", exact: true }).click();
+  await expect(page.getByLabel("内容", { exact: true })).toHaveCount(0);
+  await page.getByLabel("使用说明", { exact: true }).fill("更新后的使用说明");
   await page.getByRole("button", { name: "保存修改", exact: true }).click();
   await page.getByText("个人结构检查", { exact: true }).click();
   const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "SKILL.md ↓", exact: true }).click();
+  await page.getByRole("button", { name: "下载 Skill 包 ↓", exact: true }).click();
   const download = await pending;
-  const exported = await readFile((await download.path())!, "utf8");
+  const exported = strFromU8(unzipSync(await readFile((await download.path())!))["SKILL.md"]);
   expect(exported).toContain("version: 1.2.0");
-  expect(exported).toContain("修改后的结构检查内容");
+  expect(exported).toContain("更新后的使用说明");
+  expect(exported).toContain("评分结果");
   await page
     .getByRole("button", { name: "在 Agent 中调用", exact: true })
     .click();
   await expect(
-    page.getByText("已选择资源：个人结构检查", { exact: true })
+    page.getByText("已选择资源：个人结构检查 · v1", { exact: true })
   ).toBeVisible();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
@@ -110,7 +113,7 @@ test("missing metadata is supplemented without writing the body, cancellation do
   await page.getByRole("button", { name: "上传 Skill", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("上传资源文件").setInputFiles({
-    name: "SKILL.md",
+    name: "结构检查.md",
     mimeType: "text/markdown",
     buffer: Buffer.from("# 补充说明\n\n检查输入并返回结果。"),
   });
@@ -153,10 +156,7 @@ test("ZIP includes attachments and source download survives refresh", async ({
   await expect(
     dialog.getByRole("heading", { name: "个人结构检查" })
   ).toBeVisible();
-  await dialog.getByText(/随包文件/).click();
-  await expect(
-    dialog.getByText("my-skill/scripts/check.py", { exact: true })
-  ).toBeVisible();
+  await expect(dialog.getByText(/配套文件随 Skill 包保存/)).toBeVisible();
   await expect(dialog.getByText(/包含脚本文件/)).toBeVisible();
   await dialog
     .getByRole("button", { name: "保存到我的资源", exact: true })
@@ -168,10 +168,12 @@ test("ZIP includes attachments and source download survives refresh", async ({
   expect(stored[0].sourcePackage.files).toHaveLength(3);
   await page.getByText("个人结构检查", { exact: true }).click();
   const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "原始文件 ↓", exact: true }).click();
+  await page.getByRole("button", { name: "下载 Skill 包 ↓", exact: true }).click();
   const download = await pending;
-  expect(download.suggestedFilename()).toBe("structure.zip");
-  expect(await readFile((await download.path())!)).toEqual(Buffer.from(zipped));
+  expect(download.suggestedFilename()).toBe("个人结构检查-v1.zip");
+  const files = unzipSync(await readFile((await download.path())!));
+  expect(strFromU8(files["my-skill/scripts/check.py"])).toBe("print('not executed')");
+  expect(strFromU8(files["my-skill/references/params.json"])).toBe('{"count": 10}');
 });
 
 test("bad archives, missing references and failed replacement cannot be saved", async ({
@@ -190,9 +192,10 @@ test("bad archives, missing references and failed replacement cannot be saved", 
   await upload({
     "SKILL.md": strToU8(markdown + "\n\n[脚本](scripts/missing.py)"),
   });
-  await expect(dialog.getByRole("alert")).toHaveText(/缺少引用文件/);
+  await expect(dialog.getByText(/部分文件未包含在包内/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "保存到我的资源", exact: true })).toBeEnabled();
   await dialog.getByLabel("上传资源文件").setInputFiles({
-    name: "SKILL.md",
+    name: "结构检查.md",
     mimeType: "text/markdown",
     buffer: Buffer.from(markdown),
   });
@@ -215,7 +218,7 @@ test("storage failure preserves the upload and reports failure without success",
   await page.getByRole("button", { name: "上传 Skill", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("上传资源文件").setInputFiles({
-    name: "SKILL.md",
+    name: "结构检查.md",
     mimeType: "text/markdown",
     buffer: Buffer.from(markdown),
   });

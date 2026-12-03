@@ -20,6 +20,7 @@ import { StreamingAgentTurn, type StreamVariant } from "@/components/StreamingAg
 import { UserCenter } from "@/components/UserCenter";
 import { MyResources, resourceContent } from "@/components/MyResources";
 import { SaveConversationSkill, isSaveSkillRequest, conversationSkillDraft, type ConversationSkillDraft } from "@/components/SaveConversationSkill";
+import { prepareSkillVersion, skillVersion } from "@/lib/skillVersions";
 import type { UserResource } from "@/contexts/ProjectContext";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6141,6 +6142,7 @@ export default function Home() {
   const [activeScenarioId, setActiveScenarioId] = useState<ScenarioId>("dll3");
   const [sideTab, setSideTab] = useState<SideTab>("plan");
   const [composerValue, setComposerValue] = useState("");
+  const [revisionBase, setRevisionBase] = useState<UserResource | null>(null);
   const [selectedResource, setSelectedResource] = useState<UserResource | null>(null);
   const [resourcePreviewRequest, setResourcePreviewRequest] = useState("");
   const [selectedConversationContent, setSelectedConversationContent] = useState("");
@@ -6313,6 +6315,13 @@ export default function Home() {
     return false;
   };
   const handleStart = () => {
+    if (revisionBase) {
+      if (!composerValue.trim()) return;
+      const prepared = prepareSkillVersion(composerValue, revisionBase);
+      if (prepared) setPendingConversationSkill({ ...prepared, baseResource: revisionBase, source: revisionBase.name + " · v" + skillVersion(revisionBase), changeSummary: composerValue });
+      else toast.message(lang === "zh" ? "暂时无法整理修改内容，修改要求已保留。可提供“新内容：”后的完整内容再确认保存。" : "Unable to generate changes. Your request is retained; provide explicit new content to save.");
+      return;
+    }
     if (handleConversationSend(resourcePreviewRequest ? selectedResource?.content : "")) return;
     if (selectedResource) {
       if (!composerValue.trim()) return;
@@ -6368,6 +6377,7 @@ export default function Home() {
   };
 
   const handleNewConversation = () => {
+    setRevisionBase(null);
     setSelectedConversationContent("");
     setSelectedResource(null);
     setResourcePreviewRequest("");
@@ -6606,8 +6616,11 @@ export default function Home() {
           ) : mainView === "resource" ? (
             <ResourcePanel lang={lang} />
           ) : mainView === "my-resources" ? (
-            <MyResources lang={lang} onCall={(resource) => {
+            <MyResources lang={lang} onModify={(resource, instruction) => {
+              handleNewConversation(); setRevisionBase(resource); setSelectedResource({ ...resource }); setComposerValue(instruction);
+            }} onCall={(resource) => {
               handleNewConversation();
+              setRevisionBase(null);
               setSelectedResource({ ...resource, content: resourceContent(resource) });
               setComposerValue(lang === "zh" ? "请使用「" + resource.name + "」完成本次任务。\n\n本次输入与要求：" : "Use “" + resource.name + "” for this task.\n\nInputs and requirements:");
             }} />
@@ -6621,8 +6634,8 @@ export default function Home() {
             <div className="flex h-full min-h-0 flex-col gap-3">
             {selectedResource && <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-[#848CFE]/30 bg-white/90 px-5 py-3">
               <Zap className="h-4 w-4 text-[#161FAD]" />
-              <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-semibold text-[#070261]">{lang === "zh" ? "已选择资源：" : "Selected resource: "}{selectedResource.name}</p><p className="mt-1 text-[11px] text-slate-400">{lang === "zh" ? "已载入内容快照 · 补充本次输入后发送" : "Content snapshot loaded · Add inputs before sending"}</p></div>
-              <button aria-label={lang === "zh" ? "移除所选资源" : "Remove selected resource"} onClick={() => { setSelectedResource(null); setResourcePreviewRequest(""); setComposerValue(""); }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50"><X className="h-4 w-4" /></button>
+              <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-semibold text-[#070261]">{lang === "zh" ? "已选择资源：" : "Selected resource: "}{selectedResource.name} · v{skillVersion(selectedResource)}</p><p className="mt-1 text-[11px] text-slate-400">{lang === "zh" ? (revisionBase ? "正在修改内容 · 保存后生成独立新版本" : "已载入固定版本 · 补充本次输入后发送") : (revisionBase ? "Revising content · Save as a separate version" : "Pinned version loaded · Add inputs before sending")}</p></div>
+              <button aria-label={lang === "zh" ? "移除所选资源" : "Remove selected resource"} onClick={() => { setSelectedResource(null); setRevisionBase(null); setResourcePreviewRequest(""); setComposerValue(""); }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50"><X className="h-4 w-4" /></button>
             </div>}
             {selectedResource && resourcePreviewRequest && <div className="max-h-[45vh] shrink-0 space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5">
               <p className="whitespace-pre-wrap text-[13px] leading-6 text-slate-700">{resourcePreviewRequest}</p>

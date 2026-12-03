@@ -70,6 +70,9 @@ test("member sharing, duplicate validation, revoke, public and private persist",
 });
 
 test("shared recipients only see view and use", async ({ page }) => {
+  await page.getByRole("button", { name: "公开 Skill", exact: true }).click();
+  await page.getByText("EGFR CDR 优化 Skill", { exact: true }).click();
+  await page.getByRole("button", { name: "添加到我的资源", exact: true }).click();
   await page.getByText("EGFR CDR 优化 Skill", { exact: true }).click();
   await expect(
     page.getByRole("button", { name: "编辑", exact: true })
@@ -97,9 +100,7 @@ test("natural-language content saves only that segment, by confirmation", async 
     await dialog.getByRole("button", { name: "调整内容", exact: true }).count()
   )
     await dialog.getByRole("button", { name: "调整内容", exact: true }).click();
-  await expect(
-    dialog.getByRole("textbox", { name: "保存内容", exact: true })
-  ).toHaveValue("1. 检查结构输入。\n2. 调用工具并整理评分。");
+  await expect(dialog.locator("pre")).toHaveText("1. 检查结构输入。\n2. 调用工具并整理评分。");
   await dialog
     .getByRole("textbox", { name: "Skill 名称", exact: true })
     .fill("对话里的结构检查");
@@ -167,8 +168,8 @@ test("running conversation can save the previous assistant reply", async ({
   )
     await dialog.getByRole("button", { name: "调整内容", exact: true }).click();
   await expect(
-    dialog.getByRole("textbox", { name: "保存内容", exact: true })
-  ).not.toHaveValue("");
+    dialog.locator("pre")
+  ).not.toBeEmpty();
   await expect(
     dialog.getByText("来源：最近一条 Agent 回复", { exact: true })
   ).toBeVisible();

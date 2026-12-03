@@ -1,0 +1,126 @@
+import { test, expect, type Page } from "@playwright/test";
+import { zipSync, strToU8, unzipSync, strFromU8 } from "fflate";
+import { readFile } from "node:fs/promises";
+test.use({ channel: process.env.PLAYWRIGHT_CHANNEL });
+const name = "版本隔离检查";
+const original = "## 执行说明\n执行 [检查脚本](scripts/check.py)。";
+const md = `---\nname: ${name}\ndescription: 检查版本和脚本保留\n---\n\n${original}`;
+async function upload(page: Page) {
+  await page.goto("/#my-resources");
+  await page.getByRole("button", { name: "上传 Skill", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("上传资源文件").setInputFiles({ name: "checks.zip", mimeType: "application/zip", buffer: Buffer.from(zipSync({ "SKILL.md": strToU8(md), "scripts/check.py": strToU8("print('retained script')") })) });
+  await expect(dialog.getByRole("heading", { name })).toBeVisible();
+  await dialog.getByRole("button", { name: "保存到我的资源", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+async function revise(page: Page, request: string) {
+  await page.getByText(name, { exact: true }).click();
+  await page.getByRole("button", { name: "修改内容", exact: true }).click();
+  await page.getByLabel("修改要求", { exact: true }).fill(request);
+  await page.getByRole("button", { name: "交给 Agent 修改", exact: true }).click();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+}
+const resources = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("ailux-personal-resources-v1")!));
+test("publishing and metadata changes keep v1; imports pin content; v2 keeps old content and scripts", async ({ page }) => {
+  await upload(page);
+  await page.getByText(name, { exact: true }).click();
+  await page.getByRole("button", { name: "编辑信息", exact: true }).click();
+  await expect(page.getByLabel("内容", { exact: true })).toHaveCount(0);
+  await page.getByLabel("使用说明", { exact: true }).fill("更新说明，不修改正文版本");
+  await page.getByRole("button", { name: "保存修改", exact: true }).click();
+  await page.getByRole("button", { name: "更多操作 " + name, exact: true }).click();
+  await page.getByRole("menuitem", { name: "分享权限", exact: true }).click();
+  await page.getByRole("button", { name: "所有人（公开）", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", {name:"完成",exact:true}).click();
+  await page.getByRole("button", { name: "公开 Skill", exact: true }).click();
+  await page.getByText(name, { exact: true }).click();
+  await expect(page.getByRole("button", { name: "在 Agent 中调用", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "添加到我的资源", exact: true }).click();
+  const before = await resources(page);
+  const source = before.find((r: any) => r.name === name && r.owner === "mine");
+  const pinned = before.find((r: any) => r.imported && r.name === name);
+  expect(source.version).toBe(1); expect(pinned.sourceVersion).toBe(1);
+  // Select the creator's item rather than the imported copy.
+  await page.getByRole("button", { name: "更多操作 " + name, exact: true }).first().click();
+  // Imported item has no edit. Close the menu and open the creator row by text ordering.
+  await page.keyboard.press("Escape");
+  await page.getByText(name, { exact: true }).last().click();
+  await page.getByRole("button", { name: "修改内容", exact: true }).click();
+  await page.getByLabel("修改要求").fill("新内容：\n## 执行说明\n先检查输入，再执行 [检查脚本](scripts/check.py)。");
+  await page.getByRole("button", { name: "交给 Agent 修改", exact: true }).click();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "确认保存新版本" });
+  await expect(confirm.locator("textarea")).toHaveCount(0);
+  await confirm.getByRole("button", { name: "保存新版本", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  const after = await resources(page);
+  const v2 = after.find((r: any) => r.name === name && r.version === 2);
+  expect(v2.permission).toBe("private");
+  expect(after.find((r: any) => r.id === source.id).content).toBe(original);
+  expect(after.find((r: any) => r.id === pinned.id).content).toBe(original);
+  await page.goto("/#my-resources");
+  await page.getByText(name, { exact: true }).first().click();
+  await expect(page.getByLabel("查看版本")).toHaveValue(v2.id);
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载 Skill 包 ↓", exact: true }).click();
+  const downloaded = await pending;
+  const files = unzipSync(await readFile((await downloaded.path())!));
+  expect(strFromU8(files["scripts/check.py"])).toBe("print('retained script')");
+  expect(strFromU8(files["SKILL.md"])).toContain("先检查输入");
+});
+test("unavailable Agent generation retains the request and never silently saves unchanged content", async ({ page }) => {
+  await upload(page);
+  await revise(page, "增加输入缺失时的检查，保留已有脚本");
+  await expect(page.getByText(/暂时无法整理修改内容/)).toBeVisible();
+  await expect(page.locator("textarea")).toHaveValue("增加输入缺失时的检查，保留已有脚本");
+  expect((await resources(page)).filter((r: any) => r.name === name)).toHaveLength(1);
+});
+test("a draft cannot overwrite a version changed in another tab", async ({ page }) => {
+  await upload(page);
+  await revise(page, "新内容：新步骤");
+  const dialog = page.getByRole("dialog", { name: "确认保存新版本" });
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => { const data = JSON.parse(localStorage.getItem("ailux-personal-resources-v1")!); data[0].revision++; localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(data)); });
+  await dialog.getByRole("button", { name: "保存新版本", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("来源版本已变化");
+  expect((await resources(page)).filter((r: any) => r.name === name)).toHaveLength(1);
+});
+test("conversation scripts are packaged from existing text without rerunning code", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("textarea").fill("把下面内容保存为 Skill：\n## 执行说明\n运行已有脚本。\n```python scripts/existing.py\nprint('existing code')\n```");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Skill 名称", { exact: true }).fill("已有脚本保存");
+  await dialog.getByLabel("使用说明", { exact: true }).fill("复用已有脚本，不重新生成");
+  await expect(dialog.getByText(/已有脚本和配套文件随 Skill 包保存/)).toBeVisible();
+  await dialog.getByRole("button", { name: "确认保存 Skill", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = (await resources(page))[0];
+  expect(saved.sourcePackage.files.map((f:any) => f.path)).toContain("scripts/existing.py");
+  await page.goto("/#my-resources");
+  await page.getByText("已有脚本保存", { exact: true }).click();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载 Skill 包 ↓", exact: true }).click();
+  const download = await pending;
+  const files = unzipSync(await readFile((await download.path())!));
+  expect(strFromU8(files["scripts/existing.py"])).toBe("print('existing code')\n");
+});
+test("another member maintains a personal v1 copy without changing the source", async ({ page }) => {
+  await page.goto("/#my-resources");
+  await page.getByRole("button", { name: "公开 Skill", exact:true }).click();
+  await page.getByText("EGFR CDR 优化 Skill", {exact:true}).click();
+  await page.getByRole("button", {name:"添加到我的资源",exact:true}).click();
+  await page.getByText("EGFR CDR 优化 Skill", {exact:true}).click();
+  await expect(page.getByRole("button", {name:"编辑信息",exact:true})).toHaveCount(0);
+  await page.getByRole("button", {name:"保存为我的副本",exact:true}).click();
+  await page.getByLabel("修改要求").fill("新内容：新增复核步骤");
+  await page.getByRole("button", {name:"交给 Agent 修改",exact:true}).click();
+  await page.getByRole("button", {name:"发送",exact:true}).click();
+  await page.getByRole("dialog").getByRole("button", {name:"保存新版本",exact:true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const saved = await resources(page);
+  const copy = saved.find((r:any) => r.owner === "mine" && r.name === "EGFR CDR 优化 Skill");
+  expect(copy.version).toBe(1); expect(copy.permission).toBe("private"); expect(copy.sourceVersion).toBe(1);
+  expect(saved.find((r:any) => r.id === "ur-skill-2").content).not.toBe("新增复核步骤");
+});

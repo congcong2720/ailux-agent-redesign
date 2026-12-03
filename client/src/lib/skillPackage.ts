@@ -1,5 +1,5 @@
-import { Unzip, UnzipInflate } from "fflate";
-import { parseSkillMarkdown } from "./skillFormat";
+import { Unzip, UnzipInflate, zipSync, unzipSync } from "fflate";
+import { parseSkillMarkdown, serializeSkillMarkdown } from "./skillFormat";
 
 export type SkillSource = {
   id: string;
@@ -164,15 +164,10 @@ export async function readSkillPackage(
       !paths.some(file => file.startsWith(path + "/"))
     );
   });
-  if (missing.length)
-    throw new Error(
-      "缺少引用文件：" +
-        missing.slice(0, 3).join("、") +
-        "。请上传包含这些文件的完整 ZIP 包。"
-    );
   const warnings = paths.some(path => /\.(?:py|sh|js|ts|ipynb)$/i.test(path))
     ? ["包含脚本文件，执行前需检查对应运行环境。"]
     : [];
+  if (missing.length) warnings.push("入口中声明的部分文件未包含在包内：" + missing.slice(0, 3).join("、") + "。保存仅做格式检查，不验证运行结果。");
   return {
     ...parsed,
     source: {
@@ -245,4 +240,58 @@ export async function downloadSkillSource(source: SkillSource) {
   } finally {
     db.close();
   }
+}
+
+
+export async function loadSkillSource(source: SkillSource): Promise<Blob> {
+  const db = await openStore();
+  try {
+    return await new Promise<Blob>((resolve, reject) => {
+      const request = db.transaction("packages").objectStore("packages").get(source.id);
+      request.onsuccess = () => request.result instanceof Blob ? resolve(request.result) : reject(new Error("Skill 文件包暂不可用。"));
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
+}
+export type SkillAttachment = { path: string; file: File };
+export async function buildSkillPackage(skill: { name: string; description: string; content: string; sourcePackage?: SkillSource }, attachments: SkillAttachment[] = []) {
+  const files: Record<string, Uint8Array> = Object.create(null);
+  let entryPath = "SKILL.md";
+  if (skill.sourcePackage) {
+    const source = await loadSkillSource(skill.sourcePackage);
+    entryPath = /\.zip$/i.test(skill.sourcePackage.fileName) ? skill.sourcePackage.entryPath : "SKILL.md";
+    if (/\.zip$/i.test(skill.sourcePackage.fileName)) Object.assign(files, unzipSync(new Uint8Array(await source.arrayBuffer())));
+  }
+  const root = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/") + 1) : "";
+  for (const attachment of attachments) {
+    const path = safePath(root + attachment.path);
+    if (/(?:^|\/)skill\.md$/i.test(path)) throw new Error("配套文件不能覆盖 Skill 入口。");
+    files[path] = new Uint8Array(await attachment.file.arrayBuffer());
+  }
+  files[entryPath] = new TextEncoder().encode(serializeSkillMarkdown({ ...skill, frontmatter: skill.sourcePackage?.frontmatter }));
+  const packageFile = new File([zipSync(files).slice().buffer as ArrayBuffer], "skill.zip", { type: "application/zip" });
+  const parsed = await readSkillPackage(packageFile);
+  return { file: packageFile, parsed };
+}
+export async function downloadCurrentSkillPackage(skill: { name: string; description: string; content: string; sourcePackage?: SkillSource; version?: number }) {
+  const result = await buildSkillPackage(skill);
+  const url = URL.createObjectURL(result.file);
+  const link = document.createElement("a"); link.href = url;
+  link.download = skill.name.replace(/[\\/:*?"<>|]/g, "_") + "-v" + (skill.version ?? 1) + ".zip";
+  link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+
+export function scriptFilesFromContent(content: string): SkillAttachment[] {
+  const extensions: Record<string, string> = { python: "py", py: "py", javascript: "js", js: "js", typescript: "ts", ts: "ts", bash: "sh", sh: "sh" };
+  const files: SkillAttachment[] = [];
+  for (const match of Array.from(content.matchAll(/^```(\w+)(?:[ \t]+([^\n]+))?\n([\s\S]*?)^```[ \t]*$/gm))) {
+    const extension = extensions[match[1].toLowerCase()];
+    if (!extension) continue;
+    const path = match[2]?.trim() || `scripts/generated-${files.length + 1}.${extension}`;
+    safePath(path);
+    if (files.some(file => file.path === path)) throw new Error("对话脚本包含重复文件路径。");
+    files.push({ path, file: new File([match[3]], path.split("/").pop()!, { type: "text/plain;charset=utf-8" }) });
+  }
+  return files;
 }

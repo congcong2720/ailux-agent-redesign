@@ -37,7 +37,8 @@ import {
 import { useProject, type UserResource } from "@/contexts/ProjectContext";
 import { toast } from "sonner";
 import { UploadSkillDialog } from "./UploadSkillDialog";
-import { downloadSkillSource } from "@/lib/skillPackage";
+import { downloadCurrentSkillPackage } from "@/lib/skillPackage";
+import { latestPersonalResources, skillVersion, skillIdentity, importedSourceAvailable } from "@/lib/skillVersions";
 import { declaredSkillTools, downloadSkillMarkdown } from "@/lib/skillFormat";
 
 export function resourceContent(r: UserResource) {
@@ -73,13 +74,16 @@ const field =
 export function MyResources({
   lang,
   onCall,
+  onModify,
 }: {
   lang: "zh" | "en";
   onCall: (resource: UserResource) => void;
+  onModify?: (resource: UserResource, instruction: string) => void;
 }) {
   const {
     userResources,
     addUserResource,
+    importUserResource,
     updateUserResource,
     deleteUserResource,
     setMainView,
@@ -100,7 +104,10 @@ export function MyResources({
   const [shareError, setShareError] = useState("");
   const [discard, setDiscard] = useState(false);
   const generation = useRef(0);
-  const mine = userResources;
+  const [resourceScope, setResourceScope] = useState<"personal" | "public">("personal");
+  const [modifying, setModifying] = useState<UserResource | null>(null);
+  const [instruction, setInstruction] = useState("");
+  const mine = resourceScope === "personal" ? latestPersonalResources(userResources) : userResources.filter(r => !r.imported && (r.permission === "public" || r.owner === "shared"));
   const filtered = mine.filter(r =>
     (r.name + " " + r.description)
       .toLowerCase()
@@ -174,8 +181,7 @@ export function MyResources({
       const data = {
         name: draft.name.trim(),
         description: draft.description.trim(),
-        content: draft.content.trim(),
-        fileName: draft.fileName,
+
       };
       if (selected) updateUserResource(selected.id, data);
       else
@@ -233,32 +239,7 @@ export function MyResources({
           )}
         />
       </label>
-      <label className="grid gap-2 text-[12px] font-medium text-slate-600">
-        {t("内容", "Content")}
-        <textarea
-          aria-label={t("内容", "Content")}
-          aria-required="true"
-          value={draft.content}
-          onChange={e => patch({ content: e.target.value })}
-          rows={creating ? 7 : 15}
-          className={field + " resize-y font-mono leading-6"}
-          placeholder={t(
-            "## 输入\n需要用户提供什么\n\n## 执行说明\n操作步骤\n\n## 输出\n预期结果\n\n## 依赖工具\n- 工具名称（如有）",
-            "## Inputs\nRequired inputs\n\n## Instructions\nSteps\n\n## Outputs\nExpected results\n\n## Dependencies\n- Tool name (if any)"
-          )}
-        />
-      </label>
-      <details className="text-[11px] leading-6 text-slate-400">
-        <summary className="cursor-pointer text-[#161FAD]">
-          {t("内容怎么写？", "Content guidelines")}
-        </summary>
-        <p>
-          {t(
-            "说明适用场景、输入、步骤和输出；依赖 MCP 工具时，用“## 依赖工具”列出名称。工具权限在调用时检查，保存成功不代表运行成功。",
-            "Describe when to use it, inputs, steps and outputs. Declare MCP tools under Dependencies. Saving does not verify execution or permissions."
-          )}
-        </p>
-      </details>
+      <p className="text-[12px] leading-6 text-slate-500">{t("此处仅编辑名称和使用说明。修改步骤、脚本等内容，请交给 Agent 整理后保存为新版本。", "Only name and description can be edited here. Ask the Agent to revise content and save a new version.")}</p>
       {error && (
         <p
           role="alert"
@@ -269,7 +250,13 @@ export function MyResources({
       )}
     </>
   );
+  const addPublic = (r: UserResource) => {
+    try { importUserResource(r.id); close(); setResourceScope("personal"); toast.success(t("已添加到我的资源，固定使用 v", "Added with pinned version v") + skillVersion(r)); }
+    catch { toast.error(t("添加失败，该 Skill 可能已撤销分享。", "Could not add this Skill.")); }
+  };
   const call = (r: UserResource) => {
+    if (r.owner !== "mine" && !r.imported) { toast.message(t("请先添加到我的资源，再调用。", "Add to My Resources before invocation.")); return; }
+    if (r.imported && !importedSourceAvailable(r, userResources)) { toast.error(t("来源 Skill 已撤销分享或删除，暂不可新调用。", "The source is no longer shared.")); return; }
     close();
     onCall({ ...r, content: resourceContent(r) });
   };
@@ -345,6 +332,7 @@ export function MyResources({
         </span>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
+        <div className="mb-4 flex gap-2">{(["personal", "public"] as const).map(scope => <button key={scope} onClick={() => { setResourceScope(scope); setQuery(""); }} aria-pressed={resourceScope === scope} className={"rounded-xl px-4 py-2 text-[12px] " + (resourceScope === scope ? "bg-[#161FAD]/8 font-semibold text-[#161FAD]" : "text-slate-500 hover:bg-slate-50")}>{scope === "personal" ? t("我的 Skill", "My Skills") : t("公开 Skill", "Public Skills")}</button>)}</div>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="relative w-full sm:w-80">
             <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -401,7 +389,7 @@ export function MyResources({
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate text-[13px] font-semibold text-slate-800">
-                    {r.name}
+                    <span>{r.name}</span><span className="ml-2 text-[10px] font-normal text-slate-400">v{skillVersion(r)}</span>
                   </span>
                   <span className="mt-1 block truncate text-[11px] text-slate-500">
                     {r.description || t("暂无用途说明", "No purpose added")}
@@ -428,10 +416,10 @@ export function MyResources({
                   {t("查看", "View")}
                 </button>
                 <button
-                  onClick={() => call(r)}
+                  onClick={() => resourceScope === "public" ? addPublic(r) : call(r)}
                   className="flex items-center gap-1 rounded-lg px-2 py-2 text-[12px] font-medium text-[#161FAD] hover:bg-[#161FAD]/5"
                 >
-                  {t("调用", "Use")}
+                  {resourceScope === "public" ? t("添加", "Add") : t("调用", "Use")}
                   <ArrowUpRight className="h-3 w-3" />
                 </button>
                 <DropdownMenu>
@@ -459,7 +447,7 @@ export function MyResources({
                     {r.owner !== "mine" && (
                       <DropdownMenuItem disabled>
                         {t(
-                          "共享给我 · 仅查看和调用",
+                          "来自分享 · 添加后调用，修改时保存为我的副本",
                           "Shared with me · View and use only"
                         )}
                       </DropdownMenuItem>
@@ -538,23 +526,23 @@ export function MyResources({
             <SheetDescription>
               {selected?.permission === "public"
                 ? t(
-                    "公开 Skill · 所有人可查看和调用",
-                    "Public Skill · Everyone can view and use"
+                    "公开 Skill · 添加到我的资源后调用，版本不会自动替换",
+                    "Public Skill · Add a pinned version before invocation"
                   )
                 : selected?.owner !== "mine"
                   ? t(
-                      "共享给我 · 仅查看和调用",
+                      "来自分享 · 添加后调用，修改时保存为我的副本",
                       "Shared with me · View and use only"
                     )
                   : selected?.permission === "shared" &&
                       selected.sharedWith.length
                     ? t(
-                        "分享给指定成员 · 更新内容用于后续调用",
-                        "Selected members · Updates apply to future calls"
+                        "分享给指定成员 · 已添加的版本保持不变",
+                        "Selected members · Added versions remain pinned"
                       )
                     : t(
-                        "仅自己可见 · 更新内容用于后续调用",
-                        "Only you · Updates apply to future calls"
+                        "仅自己可见 · 修改内容保存为新版本",
+                        "Only you · Content changes create a new version"
                       )}
             </SheetDescription>
           </SheetHeader>
@@ -579,6 +567,7 @@ export function MyResources({
           ) : (
             <>
               <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-6">
+                <div className="flex flex-wrap items-center gap-2 text-[12px]"><span className="rounded-lg bg-[#161FAD]/8 px-3 py-1 text-[#161FAD]">v{selected && skillVersion(selected)}</span>{selected?.owner === "mine" && <select aria-label={t("查看版本", "View version")} value={selected.id} onChange={e => { const version = userResources.find(r => r.id === e.target.value); if (version) open(version); }} className="rounded-lg border border-slate-200 px-2 py-1">{userResources.filter(r => r.owner === "mine" && skillIdentity(r) === skillIdentity(selected)).sort((a,b) => skillVersion(b)-skillVersion(a)).map(r => <option key={r.id} value={r.id}>v{skillVersion(r)} · {r.updatedAt}</option>)}</select>}{selected?.sourceName && <span className="text-slate-400">{t("来源：", "Source: ")}{selected.sourceName} · v{selected.sourceVersion ?? 1}</span>}</div>
                 <dl className="grid grid-cols-2 gap-4 text-[12px]">
                   <div>
                     <dt className="text-slate-400">{t("创建者", "Creator")}</dt>
@@ -606,10 +595,10 @@ export function MyResources({
                       t("尚未补充使用说明", "Usage description not added")}
                   </p>
                 </div>
-                <div>
-                  <h3 className="mb-2 text-[12px] font-medium text-slate-500">
+                <details>
+                  <summary className="mb-2 cursor-pointer text-[12px] font-medium text-slate-500">
                     {t("依赖工具", "Dependencies")}
-                  </h3>
+                  </summary>
                   <div className="flex flex-wrap gap-2">
                     {selected &&
                       declaredSkillTools(resourceContent(selected)).map(
@@ -635,10 +624,10 @@ export function MyResources({
                           "No tools declared. The Agent must determine whether tools are needed."
                         )}
                   </p>
-                </div>
+                </details>
                 <div>
                   <h3 className="mb-3 text-[12px] font-medium text-slate-500">
-                    {t("内容", "Content")}
+                    {t("SKILL.md 内容", "SKILL.md content")}
                   </h3>
                   <pre className="whitespace-pre-wrap break-words rounded-xl border border-slate-100 bg-[#F8FAFF] p-4 font-mono text-[12px] leading-7 text-slate-600">
                     {selected && resourceContent(selected)}
@@ -646,51 +635,19 @@ export function MyResources({
                 </div>
               </div>
               <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-100 p-5">
-                {selected?.sourcePackage && (
-                  <Button
-                    variant="ghost"
-                    onClick={() =>
-                      void downloadSkillSource(selected.sourcePackage!).catch(
-                        () =>
-                          toast.error(
-                            t(
-                              "原始文件暂不可用，请重试。",
-                              "Source file unavailable. Please retry."
-                            )
-                          )
-                      )
-                    }
-                  >
-                    {t("原始文件", "Source file")} ↓
-                  </Button>
-                )}
-                {selected && (
-                  <Button
-                    variant="ghost"
-                    className="mr-auto text-slate-500"
-                    onClick={() =>
-                      downloadSkillMarkdown({
-                        name: selected.name,
-                        description: selected.description,
-                        content: resourceContent(selected),
-                        frontmatter: selected.sourcePackage?.frontmatter,
-                      })
-                    }
-                  >
-                    SKILL.md ↓
-                  </Button>
-                )}
+                {selected && <Button variant="ghost" className="mr-auto text-slate-500" onClick={() => void downloadCurrentSkillPackage({ ...selected, content: resourceContent(selected) }).catch(() => toast.error(t("下载失败，文件包暂不可用。", "Package unavailable.")))}>{t("下载 Skill 包", "Download Skill package")} ↓</Button>}
+                {selected && (selected.owner === "mine" || selected.imported) && <Button variant="outline" onClick={() => { setModifying(selected); setInstruction(""); }}>{selected.owner === "mine" ? t("修改内容", "Revise content") : t("保存为我的副本", "Create my copy")}</Button>}
                 {selected?.owner === "mine" && (
                   <Button variant="outline" onClick={() => setEditing(true)}>
                     <Pencil className="h-3.5 w-3.5" />
-                    {t("编辑", "Edit")}
+                    {t("编辑信息", "Edit info")}
                   </Button>
                 )}
                 <Button
                   className="bg-[#161FAD] hover:bg-[#070261]"
-                  onClick={() => selected && call(selected)}
+                  onClick={() => selected && (resourceScope === "public" || (selected.owner !== "mine" && !selected.imported) ? addPublic(selected) : call(selected))}
                 >
-                  {t("在 Agent 中调用", "Use in Agent")}
+                  {resourceScope === "public" || (selected?.owner !== "mine" && !selected?.imported) ? t("添加到我的资源", "Add to My Resources") : t("在 Agent 中调用", "Use in Agent")}
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </Button>
               </footer>
@@ -775,6 +732,7 @@ export function MyResources({
           </div>
         </DialogContent>
       </Dialog>
+      <Dialog open={!!modifying} onOpenChange={v => { if (!v) setModifying(null); }}><DialogContent className="rounded-2xl sm:max-w-[520px]"><DialogHeader><DialogTitle>{modifying?.owner === "mine" ? t("修改 Skill 内容", "Revise Skill") : t("保存为我的副本", "Create my copy")}</DialogTitle><DialogDescription>{t("用自然语言说明修改要求，由 Agent 整理后确认保存。原版本和其他人的使用不受影响。", "Describe the changes. Review the Agent's output before saving. Existing versions remain unchanged.")}</DialogDescription></DialogHeader><p className="text-[12px] text-slate-500">{modifying?.name} · v{modifying && skillVersion(modifying)} → {modifying?.owner === "mine" ? "v" + (skillVersion(modifying) + 1) : t("我的副本 v1", "My copy v1")}</p><textarea aria-label={t("修改要求", "Requested changes")} rows={4} value={instruction} onChange={e => setInstruction(e.target.value)} className={field} placeholder={t("例如：增加输入缺失时的检查步骤，保留现有脚本。", "For example: add missing-input checks and keep existing scripts.")} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setModifying(null)}>{t("取消", "Cancel")}</Button><Button disabled={!instruction.trim()} onClick={() => { if (modifying && onModify) { const base = { ...modifying, content: resourceContent(modifying) }; const request = instruction.trim(); setModifying(null); close(); onModify(base, request); } else toast.error(t("当前无法整理修改内容，请稍后重试。", "Unable to prepare changes.")); }}>{t("交给 Agent 修改", "Ask Agent to revise")}</Button></div></DialogContent></Dialog>
       <Dialog
         open={!!sharing}
         onOpenChange={open => {
@@ -794,8 +752,8 @@ export function MyResources({
           </DialogHeader>
           <p className="rounded-xl bg-[#F8FAFF] p-3 text-[12px] leading-6 text-slate-500">
             {t(
-              "仅分享 Skill 内容，不分享连接器凭据、私有输入或历史输出。调用时使用接收者自己的工具授权。更新内容用于后续调用，运行中的任务保留原快照。",
-              "Only Skill content is shared. Credentials and past data are excluded. Recipients use their own tool authorization; started tasks keep their snapshot."
+              "仅分享 Skill 内容，不分享连接器凭据、私有输入或历史输出。调用时使用接收者自己的工具授权。添加时固定版本，后续更新不会自动替换；运行中的任务保留原快照。",
+              "Only Skill content is shared. Credentials and past data are excluded. Recipients use their own tool authorization. Added versions stay pinned; started tasks keep their snapshot."
             )}
           </p>
           <div
@@ -825,7 +783,7 @@ export function MyResources({
           {currentSharing?.permission === "public" && (
             <p className="rounded-xl bg-amber-50 p-3 text-[12px] leading-6 text-amber-800">
               {t(
-                "公开内容对所有平台用户可见、可调用。请确保 Skill 内容中不含密码、密钥或私有业务数据。只有创建者可以修改和删除。",
+                "公开内容对所有平台用户可见，添加到个人资源后才能调用。请确保 Skill 内容中不含密码、密钥或私有业务数据。只有创建者可以修改和删除。",
                 "Public content is visible and reusable by all platform users. Keep secrets and private data out of the Skill. Only the creator may edit or delete."
               )}
             </p>

@@ -344,26 +344,7 @@ export function UploadSkillDialog({
                     {parsed.content}
                   </pre>
                 </details>
-                <details className="rounded-xl border border-slate-200 p-3">
-                  <summary className="cursor-pointer text-[12px] text-slate-600">
-                    <FileText className="mr-1 inline h-3.5 w-3.5" />
-                    {t("随包文件", "Package files")} ·{" "}
-                    {parsed.source.files.length}
-                  </summary>
-                  <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto text-[11px] text-slate-500">
-                    {parsed.source.files.map(item => (
-                      <li key={item.path} className="break-all">
-                        {item.path}
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="mt-2 text-[11px] text-slate-400">
-                    {t(
-                      "保存原始文件包及其附件，不只保存名称和说明。",
-                      "The source package and attachments are retained."
-                    )}
-                  </p>
-                </details>
+                <p className="text-[11px] leading-6 text-slate-400">{t("配套文件随 Skill 包保存，可在保存后下载查看。仅检查文件格式和必填字段，不验证业务逻辑或执行结果。", "Supporting files are retained in the package. Only format and required metadata are checked.")}</p>
                 <p className="text-[11px] leading-5 text-slate-500">
                   {t("工具依赖：", "Tool dependencies: ")}
                   {tools.length
@@ -385,7 +366,7 @@ export function UploadSkillDialog({
           </div>
           <footer className="mt-2 flex shrink-0 items-center justify-between border-t border-slate-100 pt-4">
             <span className="text-[11px] text-slate-400">
-              {t("默认仅自己可用", "Private by default")}
+              {t("新建 v1 · 默认仅自己可用", "Private by default")}
             </span>
             <div className="flex gap-2">
               <Button

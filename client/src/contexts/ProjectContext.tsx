@@ -74,6 +74,14 @@ export type UserResource = {
   steps?: number;
   content?: string;
   revision?: number;
+  version?: number;
+  skillId?: string;
+  previousVersionId?: string;
+  imported?: boolean;
+  sourceResourceId?: string;
+  sourceVersion?: number;
+  sourceName?: string;
+  changeSummary?: string;
   fileName?: string;
   sourcePackage?: SkillSource;
 };
@@ -524,6 +532,8 @@ type ProjectContextType = {
   addUserResource: (resource: Omit<UserResource, "id" | "updatedAt">) => UserResource;
   updateUserResource: (resourceId: string, updates: Partial<Pick<UserResource, "name" | "description" | "permission" | "sharedWith" | "content" | "fileName" | "sourcePackage">>) => void;
   deleteUserResource: (resourceId: string) => void;
+  importUserResource: (resourceId: string) => UserResource;
+  saveUserResourceVersion: (base: UserResource, content: string, sourcePackage: SkillSource, changeSummary: string) => UserResource;
   agentPreferences: AgentPreference[];
   addAgentPreference: (preference: Omit<AgentPreference, "id" | "userId" | "updatedAt" | "status" | "version" | "referenceCount" | "recentReferences" | "versionHistory">) => AgentPreference;
   updateAgentPreference: (preferenceId: string, updates: Pick<AgentPreference, "title" | "content" | "scope" | "audience" | "projectId" | "priority" | "permission" | "tags" | "source">) => void;
@@ -566,6 +576,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     } catch { /* Fall back to examples if local storage is unavailable. */ }
     return defaultUserResources;
   });
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== "ailux-personal-resources-v1" || !event.newValue) return;
+      try { const data = JSON.parse(event.newValue); if (Array.isArray(data)) setUserResources(data); } catch { /* Ignore invalid external storage. */ }
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
   const [agentPreferences, setAgentPreferences] = useState<AgentPreference[]>(defaultAgentPreferences);
   const [projectPanelOpen, setProjectPanelOpen] = useState(false);
   const [mainView, setMainView] = useState<MainView>(() => window.location.hash === "#my-resources" ? "my-resources" : "workspace");
@@ -659,34 +677,52 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }));
   };
 
-  const addUserResource = (resource: Omit<UserResource, "id" | "updatedAt">) => {
-    const nextResource: UserResource = {
-      ...resource,
-      id: `ur-${crypto.randomUUID()}`,
-      updatedAt: new Date().toISOString().slice(0, 10),
-      revision: 1,
-    };
-    const next = [nextResource, ...userResources];
+  const currentResources = (): UserResource[] => {
+    const stored = localStorage.getItem("ailux-personal-resources-v1");
+    return stored ? JSON.parse(stored) : userResources;
+  };
+  const persistResources = (next: UserResource[]) => {
     localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(next));
     setUserResources(next);
+  };
+  const addUserResource = (resource: Omit<UserResource, "id" | "updatedAt">) => {
+    const id = `ur-${crypto.randomUUID()}`;
+    const nextResource: UserResource = { ...resource, id, skillId: resource.skillId ?? id, version: 1, revision: 1, updatedAt: new Date().toISOString().slice(0, 10) };
+    persistResources([nextResource, ...currentResources()]);
     return nextResource;
   };
-
   const updateUserResource = (resourceId: string, updates: Partial<Pick<UserResource, "name" | "description" | "permission" | "sharedWith" | "content" | "fileName" | "sourcePackage">>) => {
-    if (!userResources.some(resource => resource.id === resourceId && resource.owner === "mine")) throw new Error("Only the creator can modify this Skill.");
-    const next = userResources.map((resource) =>
-        resource.id === resourceId
-          ? { ...resource, ...updates, revision: (resource.revision ?? 1) + 1, updatedAt: new Date().toISOString().slice(0, 10) }
-          : resource,
-      );
-    localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(next));
-    setUserResources(next);
+    const current = currentResources();
+    if (!current.some(r => r.id === resourceId && r.owner === "mine")) throw new Error("Only the creator can modify this Skill.");
+    if ("content" in updates || "sourcePackage" in updates || "fileName" in updates) throw new Error("Skill content must be saved as a new version.");
+    persistResources(current.map(r => r.id === resourceId ? { ...r, ...updates, revision: (r.revision ?? 1) + 1, updatedAt: new Date().toISOString().slice(0, 10) } : r));
   };
-
+  const importUserResource = (resourceId: string) => {
+    const current = currentResources();
+    const source = current.find(r => r.id === resourceId && !r.imported && (r.permission === "public" || r.permission === "shared"));
+    if (!source) throw new Error("Skill is no longer available.");
+    const existing = current.find(r => r.imported && r.sourceResourceId === source.id);
+    if (existing) return existing;
+    const imported: UserResource = { ...source, id: `ur-${crypto.randomUUID()}`, owner: "shared", imported: true, sourceResourceId: source.id, sourceVersion: source.version ?? 1, version: source.version ?? 1, sourceName: source.name, updatedAt: new Date().toISOString().slice(0, 10), sharedWith: [] };
+    persistResources([imported, ...current]);
+    return imported;
+  };
+  const saveUserResourceVersion = (base: UserResource, content: string, sourcePackage: SkillSource, changeSummary: string) => {
+    const current = currentResources();
+    const original = current.find(r => r.id === base.id);
+    if (!original || (original.revision ?? 1) !== (base.revision ?? 1)) throw new Error("Skill changed. Reopen it before saving.");
+    const family = original.skillId ?? original.id;
+    if (original.owner === "mine" && current.some(r => r.owner === "mine" && (r.skillId ?? r.id) === family && (r.version ?? 1) > (base.version ?? 1))) throw new Error("A newer version exists. Reopen it before saving.");
+    const id = `ur-${crypto.randomUUID()}`;
+    const own = original.owner === "mine";
+    const next: UserResource = { ...original, id, skillId: own ? family : id, version: own ? (original.version ?? 1) + 1 : 1, revision: 1, previousVersionId: own ? original.id : undefined, owner: "mine", imported: false, permission: "private", sharedWith: [], sourceResourceId: own ? original.sourceResourceId : original.sourceResourceId ?? original.id, sourceVersion: own ? original.sourceVersion : original.version ?? 1, sourceName: own ? original.sourceName : original.name, content, sourcePackage, fileName: sourcePackage.fileName, changeSummary, updatedAt: new Date().toISOString().slice(0, 10) };
+    persistResources([next, ...current]);
+    return next;
+  };
   const deleteUserResource = (resourceId: string) => {
-    const next = userResources.filter((resource) => resource.id !== resourceId || resource.owner !== "mine");
-    localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(next));
-    setUserResources(next);
+    const current = currentResources(); const target = current.find(r => r.id === resourceId);
+    if (!target) return;
+    persistResources(current.filter(r => target.imported ? r.id !== resourceId : !(r.owner === "mine" && (r.skillId ?? r.id) === (target.skillId ?? target.id))));
   };
 
   const addAgentPreference = (preference: Omit<AgentPreference, "id" | "userId" | "updatedAt" | "status" | "version" | "referenceCount" | "recentReferences" | "versionHistory">) => {
@@ -869,6 +905,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         addUserResource,
         updateUserResource,
         deleteUserResource,
+        importUserResource,
+        saveUserResourceVersion,
         agentPreferences,
         addAgentPreference,
         updateAgentPreference,

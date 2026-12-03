@@ -52,6 +52,7 @@ test("current plan saves its definition without a new conversation or execution 
     .getByRole("button", { name: "确认保存 Skill", exact: true })
     .click();
   await expect(page.locator("[data-msg-index]")).toHaveCount(messageCount);
+  await expect(page.getByRole("dialog", { name: "将当前流程保存为 Skill" })).toHaveCount(0);
   const saved = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("ailux-personal-resources-v1")!)
   );
