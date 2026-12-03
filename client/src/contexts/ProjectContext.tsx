@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import type { SkillSource } from "@/lib/skillPackage";
 
 export type ProjectMember = {
   id: string;
@@ -66,11 +67,15 @@ export type UserResource = {
   description: string;
   category: string;
   owner: "mine" | "shared";
-  permission: "private" | "shared";
+  permission: "private" | "shared" | "public";
   sharedWith: Array<{ email: string; role: "admin" | "member" }>;
   accessRole?: "admin" | "member";
   updatedAt: string;
   steps?: number;
+  content?: string;
+  revision?: number;
+  fileName?: string;
+  sourcePackage?: SkillSource;
 };
 
 export type AgentPreference = {
@@ -257,7 +262,7 @@ const defaultUserResources: UserResource[] = [
   {
     id: "ur-skill-1",
     kind: "skill",
-    name: "DLL3 双抗预测模版",
+    name: "DLL3 双抗预测 Skill",
     description: "从结构文件到特征计算、模型预测和报告生成的复用流程。",
     category: "抗体设计",
     owner: "mine",
@@ -272,7 +277,7 @@ const defaultUserResources: UserResource[] = [
   {
     id: "ur-skill-2",
     kind: "skill",
-    name: "EGFR CDR 优化模版",
+    name: "EGFR CDR 优化 Skill",
     description: "同事分享的 CDR 区域突变设计与结构复核流程。",
     category: "蛋白设计",
     owner: "shared",
@@ -517,7 +522,8 @@ type ProjectContextType = {
   deleteProjectDataAsset: (projectId: string, assetId: string) => void;
   userResources: UserResource[];
   addUserResource: (resource: Omit<UserResource, "id" | "updatedAt">) => UserResource;
-  updateUserResource: (resourceId: string, updates: Pick<UserResource, "name" | "description" | "permission" | "sharedWith">) => void;
+  updateUserResource: (resourceId: string, updates: Partial<Pick<UserResource, "name" | "description" | "permission" | "sharedWith" | "content" | "fileName" | "sourcePackage">>) => void;
+  deleteUserResource: (resourceId: string) => void;
   agentPreferences: AgentPreference[];
   addAgentPreference: (preference: Omit<AgentPreference, "id" | "userId" | "updatedAt" | "status" | "version" | "referenceCount" | "recentReferences" | "versionHistory">) => AgentPreference;
   updateAgentPreference: (preferenceId: string, updates: Pick<AgentPreference, "title" | "content" | "scope" | "audience" | "projectId" | "priority" | "permission" | "tags" | "source">) => void;
@@ -550,10 +556,24 @@ const ProjectContext = createContext<ProjectContextType | null>(null);
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const [projects, setProjects] = useState<Project[]>(SAMPLE_PROJECTS);
   const [activeProject, setActiveProject] = useState<Project>(SAMPLE_PROJECTS[0]);
-  const [userResources, setUserResources] = useState<UserResource[]>(defaultUserResources);
+  const [userResources, setUserResources] = useState<UserResource[]>(() => {
+    try {
+      const stored = localStorage.getItem("ailux-personal-resources-v1");
+      if (stored) {
+        const data = JSON.parse(stored);
+        if (Array.isArray(data) && data.every((r) => typeof r.id === "string" && typeof r.name === "string" && typeof r.description === "string" && Array.isArray(r.sharedWith) && ["tool", "skill"].includes(r.kind))) return data;
+      }
+    } catch { /* Fall back to examples if local storage is unavailable. */ }
+    return defaultUserResources;
+  });
   const [agentPreferences, setAgentPreferences] = useState<AgentPreference[]>(defaultAgentPreferences);
   const [projectPanelOpen, setProjectPanelOpen] = useState(false);
-  const [mainView, setMainView] = useState<MainView>("workspace");
+  const [mainView, setMainView] = useState<MainView>(() => window.location.hash === "#my-resources" ? "my-resources" : "workspace");
+  useEffect(() => {
+    const onHashChange = () => setMainView(window.location.hash === "#my-resources" ? "my-resources" : "workspace");
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   const [projectDetailView, setProjectDetailView] = useState<ProjectDetailView>("data");
   const [resourceTab, setResourceTab] = useState<"data" | "skill" | "template" | "preference">("data");
   const [feishuConnected, setFeishuConnected] = useState(true);
@@ -642,21 +662,31 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const addUserResource = (resource: Omit<UserResource, "id" | "updatedAt">) => {
     const nextResource: UserResource = {
       ...resource,
-      id: `ur-${Date.now()}`,
+      id: `ur-${crypto.randomUUID()}`,
       updatedAt: new Date().toISOString().slice(0, 10),
+      revision: 1,
     };
-    setUserResources((current) => [nextResource, ...current]);
+    const next = [nextResource, ...userResources];
+    localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(next));
+    setUserResources(next);
     return nextResource;
   };
 
-  const updateUserResource = (resourceId: string, updates: Pick<UserResource, "name" | "description" | "permission" | "sharedWith">) => {
-    setUserResources((current) =>
-      current.map((resource) =>
+  const updateUserResource = (resourceId: string, updates: Partial<Pick<UserResource, "name" | "description" | "permission" | "sharedWith" | "content" | "fileName" | "sourcePackage">>) => {
+    if (!userResources.some(resource => resource.id === resourceId && resource.owner === "mine")) throw new Error("Only the creator can modify this Skill.");
+    const next = userResources.map((resource) =>
         resource.id === resourceId
-          ? { ...resource, ...updates, updatedAt: new Date().toISOString().slice(0, 10) }
+          ? { ...resource, ...updates, revision: (resource.revision ?? 1) + 1, updatedAt: new Date().toISOString().slice(0, 10) }
           : resource,
-      ),
-    );
+      );
+    localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(next));
+    setUserResources(next);
+  };
+
+  const deleteUserResource = (resourceId: string) => {
+    const next = userResources.filter((resource) => resource.id !== resourceId || resource.owner !== "mine");
+    localStorage.setItem("ailux-personal-resources-v1", JSON.stringify(next));
+    setUserResources(next);
   };
 
   const addAgentPreference = (preference: Omit<AgentPreference, "id" | "userId" | "updatedAt" | "status" | "version" | "referenceCount" | "recentReferences" | "versionHistory">) => {
@@ -838,6 +868,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         userResources,
         addUserResource,
         updateUserResource,
+        deleteUserResource,
         agentPreferences,
         addAgentPreference,
         updateAgentPreference,

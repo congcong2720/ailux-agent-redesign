@@ -22,7 +22,6 @@
     "test:e2e:remote:ask": "node e2e/ask-capability.mjs",
     "test:e2e:remote:walk": "node e2e/remote-walkthrough.mjs"
   },
-
   "dependencies": {
     "3dmol": "^2.5.4",
     "@hookform/resolvers": "^5.2.2",
@@ -58,6 +57,7 @@
     "cmdk": "^1.1.1",
     "embla-carousel-react": "^8.6.0",
     "express": "^4.21.2",
+    "fflate": "^0.8.2",
     "framer-motion": "^12.23.22",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.453.0",
@@ -75,6 +75,7 @@
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^1.1.2",
     "wouter": "^3.3.5",
+    "yaml": "^2.8.1",
     "zod": "^4.1.12"
   },
   "devDependencies": {

@@ -18,6 +18,9 @@ import { ReportRating } from "@/components/ReportRating";
 import { SidePanelEmptyState } from "@/components/SidePanelEmptyState";
 import { StreamingAgentTurn, type StreamVariant } from "@/components/StreamingAgentTurn";
 import { UserCenter } from "@/components/UserCenter";
+import { MyResources, resourceContent } from "@/components/MyResources";
+import { SaveConversationSkill, isSaveSkillRequest, conversationSkillDraft, type ConversationSkillDraft } from "@/components/SaveConversationSkill";
+import type { UserResource } from "@/contexts/ProjectContext";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -331,7 +334,7 @@ const historyTasks: HistoryTask[] = [
     submittedAt: "2026-06-26T14:36:00",
     submittedAtLabel: l("06-26 14:36", "Jun 26 14:36"),
   },
-  { id: "t2", title: l("DLL3 双抗预测模版", "DLL3 bispecific prediction Template"), runId: "run-20260626-dll3-002", status: "success", submittedAt: "2026-06-26T11:08:00", submittedAtLabel: l("06-26 11:08", "Jun 26 11:08") },
+  { id: "t2", title: l("DLL3 双抗预测Skill", "DLL3 bispecific prediction Skill"), runId: "run-20260626-dll3-002", status: "success", submittedAt: "2026-06-26T11:08:00", submittedAtLabel: l("06-26 11:08", "Jun 26 11:08") },
   { id: "t3", title: l("内吞特征关联分析", "Endocytosis feature analysis"), runId: "run-20260625-endo-009", status: "success", submittedAt: "2026-06-25T18:20:00", submittedAtLabel: l("昨天 18:20", "Yesterday 18:20") },
   { id: "t4", title: l("EGFR 抗体优化", "EGFR antibody optimization"), runId: "run-20260625-egfr-006", status: "failed", submittedAt: "2026-06-25T14:32:00", submittedAtLabel: l("昨天 14:32", "Yesterday 14:32") },
   { id: "t5", title: l("CDR 区域内吞影响评估", "CDR region impact assessment"), runId: "run-20260624-cdr-004", status: "success", submittedAt: "2026-06-24T09:18:00", submittedAtLabel: l("06-24 09:18", "Jun 24 09:18") },
@@ -585,13 +588,13 @@ const reportSections: ReportSection[] = [
     id: "model-quality",
     shortLabel: l("模型风险", "Risk"),
     title: l("模型表现与数据质量风险", "Model performance and data quality risk"),
-    summary: l("当前 demo 数据在部分 fold 中出现 All train targets are equal，说明模型训练受样本量和标签分布限制。", "Some folds have all train targets equal, so model training is limited by sample size and label distribution."),
+    summary: l("当前数据在部分 fold 中出现 All train targets are equal，说明模型训练受样本量和标签分布限制。", "Some folds have all train targets equal, so model training is limited by sample size and label distribution."),
     badge: "limited",
     tone: "warning",
     items: [
       { label: l("直接现象", "Observation"), value: "constant targets", detail: l("部分交叉验证 fold 的训练标签完全相同，CatBoost 会报错。", "Several cross-validation folds have identical training labels, causing CatBoost errors.") },
       { label: l("影响范围", "Impact"), value: "metrics", detail: l("GBDT 和 LightGBM 可容错完成训练，但结果更多用于验证流程。", "GBDT and LightGBM can finish, but results should mainly validate the workflow.") },
-      { label: l("展示原则", "Display rule"), value: "with warning", detail: l("前端应明确提示“模型受限”，避免把 demo 指标误读成生产模型性能。", "The UI should clearly show model limitation warnings to prevent over-interpretation.") },
+      { label: l("展示原则", "Display rule"), value: "with warning", detail: l("前端应明确提示“模型受限”，避免把 模型指标误读成生产模型性能。", "The UI should clearly show model limitation warnings to prevent over-interpretation.") },
     ],
   },
 ];
@@ -638,7 +641,7 @@ const a2uiPlanSections = [
   {
     title: l("生成可确认执行 Plan", "Generate Confirmable Execution Plan"),
     body: l(
-      "把任务拆成结构特征、模型排序、人工检查点、结果解释和模版沉淀。",
+      "把任务拆成结构特征、模型排序、人工检查点、结果解释和Skill沉淀。",
       "Split the task into structural features, model ranking, human checkpoints, result explanation, and template capture.",
     ),
     output: l("含步骤、参数、文件要求和风险提示的确认式 Plan", "Confirmable plan with steps, parameters, file requirements, and risk notes"),
@@ -668,9 +671,9 @@ const a2uiPlanSections = [
     output: l("ranked_candidates.csv + 字段缺失自动恢复", "ranked_candidates.csv + automatic field recovery"),
   },
   {
-    title: l("生成结果解释与模版", "Generate Result Explanation & Template"),
+    title: l("生成结果解释与Skill", "Generate Result Explanation & Template"),
     body: l(
-      "输出报告、文件预览、Data 保存入口和可复用流程模版。",
+      "输出报告、文件预览、Data 保存入口和可复用流程Skill。",
       "Generate report, file preview, Data save entry, and reusable workflow template.",
     ),
     output: l("analysis_report.docx + workflow_template.json", "analysis_report.docx + workflow_template.json"),
@@ -724,7 +727,7 @@ const a2uiRunningMessages: RunningMessage[] = [
   {
     role: "agent",
     content: l(
-      "任务已完成。我把结果按步骤分组展示在右侧 Files，并生成了可解释报告、热图、排序表和可保存的流程模版。",
+      "任务已完成。我把结果按步骤分组展示在右侧 Files，并生成了可解释报告、热图、排序表和可保存的流程Skill。",
       "The task is complete. I grouped results by step in Files and generated an explainable report, heatmap, ranking table, and reusable workflow template.",
     ),
     time: "10:36",
@@ -746,7 +749,7 @@ const a2uiRunningSteps: PlanStep[] = [
     id: "a2ui-step-2",
     title: l("生成可确认执行 Plan", "Generate Confirmable Execution Plan"),
     waiting: l("等待输入校验完成后启动。", "Waiting for input validation to finish."),
-    detail: l("正在把任务拆成结构特征、模型排序、人工检查点、结果解释和模版沉淀。", "Splitting the task into structural features, model ranking, human checkpoints, result explanation, and template capture."),
+    detail: l("正在把任务拆成结构特征、模型排序、人工检查点、结果解释和Skill沉淀。", "Splitting the task into structural features, model ranking, human checkpoints, result explanation, and template capture."),
     duration: "18s",
     status: "waiting",
     summary: l("确认式 Plan 已生成，包含步骤、参数、文件要求和风险提示。", "A confirmable plan is ready with steps, parameters, file requirements, and risk notes."),
@@ -780,12 +783,12 @@ const a2uiRunningSteps: PlanStep[] = [
   },
   {
     id: "a2ui-step-6",
-    title: l("生成结果解释与模版", "Generate Result Explanation And Template"),
+    title: l("生成结果解释与Skill", "Generate Result Explanation And Template"),
     waiting: l("等待排序完成后启动。", "Waiting for ranking to finish."),
-    detail: l("正在输出报告、文件预览、Data 保存入口和可复用流程模版。", "Generating report, file preview, Data save entry, and reusable workflow template."),
+    detail: l("正在输出报告、文件预览、Data 保存入口和可复用流程Skill。", "Generating report, file preview, Data save entry, and reusable workflow template."),
     duration: "12s",
     status: "waiting",
-    summary: l("结果摘要、图表、报告和模版均已生成。", "Result summary, charts, report, and template have been generated."),
+    summary: l("结果摘要、图表、报告和Skill均已生成。", "Result summary, charts, report, and template have been generated."),
   },
 ];
 
@@ -815,14 +818,14 @@ const a2uiResultFiles: ResultFile[] = [
     id: "a2ui-analysis-report",
     name: "analysis_report.docx",
     meta: l("可解释报告", "Explainable report"),
-    step: l("步骤 6 · 生成结果解释与模版", "Step 6 · Generate result explanation and template"),
+    step: l("步骤 6 · 生成结果解释与Skill", "Step 6 · Generate result explanation and template"),
     type: "docx",
   },
   {
     id: "a2ui-template-json",
     name: "workflow_template.json",
-    meta: l("可复用流程模版", "Reusable workflow template"),
-    step: l("步骤 6 · 生成结果解释与模版", "Step 6 · Generate result explanation and template"),
+    meta: l("可复用流程Skill", "Reusable workflow template"),
+    step: l("步骤 6 · 生成结果解释与Skill", "Step 6 · Generate result explanation and template"),
     type: "json",
   },
 ];
@@ -1154,7 +1157,7 @@ const historyRunItems: HistoryRunItem[] = [
       {
         id: "step-05",
         title: l("结果解释", "Result interpretation"),
-        description: l("生成结构化指标卡、完整报告和可复用流程模版。", "Generate a structured metric card, full report, and reusable workflow template."),
+        description: l("生成结构化指标卡、完整报告和可复用流程Skill。", "Generate a structured metric card, full report, and reusable workflow template."),
         status: "done",
         duration: "42s",
         toolName: "report_skill",
@@ -1650,14 +1653,14 @@ const copy = {
     attachUploadTitle: "上传本地数据",
     attachUploadBody: "选择本地文件或文件夹，作为本轮 Agent 任务的新输入。",
     attachResourceTitle: "引用已有资源",
-    attachResourceBody: "从项目数据、Skill 或模版中选择已有资源，作为本轮 Agent 任务的上下文。",
+    attachResourceBody: "从项目数据或 Skill 中选择已有资源，作为本轮 Agent 任务的上下文。",
     localFiles: "本地文件",
     localFolder: "本地文件夹",
     projectData: "项目数据",
     globalData: "全局资源",
     publicData: "公共数据",
     skills: "Skill",
-    templates: "模版",
+    templates: "流程 Skill",
     searchResources: "搜索资源",
     chooseFiles: "选择文件",
     chooseFolder: "选择文件夹",
@@ -1751,7 +1754,7 @@ const copy = {
     finalReportsHint: "每轮计划完成后生成的最终报告，可打开查看完整章节内容。",
     viewReport: "查看报告",
     reportReaderHint: "报告阅读提示",
-    reportReaderBody: "结构特征计算已经完成；当前模型表现受 demo 样本量和标签分布限制，不应过度解读模型指标。",
+    reportReaderBody: "结构特征计算已经完成；当前模型表现受 样本量和标签分布限制，不应过度解读模型指标。",
     exportSelected: "导出所选",
     searchFiles: "搜索文件",
     noMatchedResults: "没有匹配的结果文件，请尝试其他关键词。",
@@ -1924,7 +1927,7 @@ const copy = {
     finalReportsHint: "Final reports generated after each completed plan round. Open one to inspect full sections.",
     viewReport: "View report",
     reportReaderHint: "Report reading note",
-    reportReaderBody: "Structural feature calculation is complete; model performance is limited by demo sample size and label distribution, so metrics should not be over-interpreted.",
+    reportReaderBody: "Structural feature calculation is complete; model performance is limited by sample size and label distribution, so metrics should not be over-interpreted.",
     exportSelected: "Export selected",
     searchFiles: "Search files",
     noMatchedResults: "No result files match your query. Try another keyword.",
@@ -2020,7 +2023,7 @@ function getFilePayload(file: ResultFile, lang: Lang) {
     mime: "text/plain;charset=utf-8",
     content:
       lang === "zh"
-        ? `${file.name}\n\n该原型以示意内容展示图像结果，可在后续接入真实图片下载地址。`
+        ? `${file.name}\n\n该图像暂不可下载，请稍后重试。`
         : `${file.name}\n\nThis prototype shows an illustrative image result. A real image download URL can be connected later.`,
   };
 }
@@ -2258,7 +2261,7 @@ function attachedSourceLabel(source: AttachedInput["source"], lang: Lang) {
     "project-data": "项目数据",
     "public-data": "公共数据",
     skill: "Skill",
-    template: "模版",
+    template: "流程 Skill",
   };
   const en: Record<AttachedInput["source"], string> = {
     "local-file": "File",
@@ -2552,7 +2555,7 @@ function AttachDataDialog({
                 <div className="grid grid-cols-2 gap-2.5">
                   {filteredTemplates.length === 0 ? (
                     <div className="col-span-2 rounded-[18px] border border-dashed border-slate-200 bg-slate-50/70 px-4 py-10 text-center text-[13px] text-slate-400">
-                      {lang === "zh" ? "没有匹配的模版" : "No matching Templates"}
+                      {lang === "zh" ? "没有匹配的Skill" : "No matching Templates"}
                     </div>
                   ) : (
                     filteredTemplates.map((item) => (
@@ -2819,7 +2822,7 @@ function Sidebar({
           <Database className="h-4 w-4" />
           <div>
             <p className="text-[13px] font-semibold">{lang === "zh" ? "全局资源" : "Global resources"}</p>
-            <p className="mt-0.5 text-[11px] opacity-70">{lang === "zh" ? "数据 · Skill · 模版" : "Data · Skills · Templates"}</p>
+            <p className="mt-0.5 text-[11px] opacity-70">{lang === "zh" ? "数据 · Skill" : "Data · Skills · Templates"}</p>
           </div>
         </button>
 
@@ -3833,6 +3836,9 @@ function RunningWorkspace({
   reports,
   prompt,
   onDownloadReport,
+  onSend,
+  onSaveContent,
+  onSelectContent,
   onOpenResourceDialog,
   onOpenUploadDialog,
   onPromptChange,
@@ -3859,6 +3865,9 @@ function RunningWorkspace({
   reports: RunReport[];
   prompt: string;
   onDownloadReport: (report: RunReport) => void;
+  onSend: (latest: string) => void;
+  onSaveContent: (content: string) => void;
+  onSelectContent: (content: string) => void;
   onOpenResourceDialog: () => void;
   onOpenUploadDialog: () => void;
   onPromptChange: (value: string) => void;
@@ -4078,6 +4087,10 @@ function RunningWorkspace({
       <div className="relative min-h-0 flex-1">
       <div
         ref={scrollRef}
+        onMouseUp={() => {
+          const selection = window.getSelection();
+          if (selection?.anchorNode && scrollRef.current?.contains(selection.anchorNode) && selection.toString().trim()) onSelectContent(selection.toString());
+        }}
         className={`h-full overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${
           compact ? "px-4 py-4 pr-10" : "px-6 py-6 pr-12"
         }`}
@@ -4198,6 +4211,7 @@ function RunningWorkspace({
                     />
                   ) : null}
                   <p className={`mt-3 text-[10px] ${isUser ? "text-white/75" : "text-slate-400"}`}>{message.time}</p>
+                  {!isUser && <button onClick={() => onSaveContent(pick(lang, message.content))} className="mt-2 flex items-center gap-1.5 text-[11px] text-[#161FAD] hover:underline"><Save className="h-3 w-3" />{lang === "zh" ? "保存为 Skill" : "Save as Skill"}</button>}
                   {!isUser && index === 1 && !message.card && !workflowCompleted && messages[1]?.card !== "plan-confirm" ? (
                     <div className="mt-3 rounded-[16px] border border-[rgba(255,201,151,0.38)] bg-[rgba(255,201,151,0.16)] px-3 py-2.5 text-[#8a5216]">
                       <div className="flex items-start gap-2">
@@ -4317,7 +4331,7 @@ function RunningWorkspace({
                 <AtSign className="h-4 w-4" />
               </button>
             </div>
-            <Button className="h-8 rounded-xl bg-[#161FAD] px-3.5 text-[12px] text-white hover:bg-[#1724D8]">
+            <Button disabled={!prompt.trim()} onClick={() => onSend(pick(lang, [...visibleMessages].reverse().find(message => message.role !== "user")?.content ?? l("", "")))} className="h-8 rounded-xl bg-[#161FAD] px-3.5 text-[12px] text-white hover:bg-[#1724D8]">
               {text.send}
               <SendHorizonal className="ml-1.5 h-3.5 w-3.5" />
             </Button>
@@ -5069,11 +5083,13 @@ function WorkflowFlowDrawer({
   onOpenChange,
   open,
   steps,
+  onSaveSkill,
 }: {
   lang: Lang;
   onOpenChange: (open: boolean) => void;
   open: boolean;
   steps: PlanStep[];
+  onSaveSkill: () => void;
 }) {
   const text = copy[lang];
   const runningStepId = steps.find((step) => step.status === "running")?.id;
@@ -5089,6 +5105,7 @@ function WorkflowFlowDrawer({
             <GitBranch className="h-4 w-4 text-[#161FAD]" />
             {text.flowGraphTitle}
           </SheetTitle>
+          <button onClick={() => { onOpenChange(false); onSaveSkill(); }} className="mt-2 flex w-fit items-center gap-1.5 rounded-lg border border-[#161FAD]/15 bg-white px-3 py-2 text-[12px] text-[#161FAD]"><Save className="h-3.5 w-3.5" />{lang === "zh" ? "保存为 Skill" : "Save as Skill"}</button>
         </SheetHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
@@ -5608,7 +5625,7 @@ function SidePanel({
   onSaveFilesToProject,
   onSaveReportToProject,
   onOpenDispatchMonitor,
-  onSavePlanAsSkill,
+  onSaveCurrentFlow,
 }: {
   lang: Lang;
   view: ViewMode;
@@ -5632,7 +5649,7 @@ function SidePanel({
   onSaveFilesToProject: (files: ResultFile[]) => void;
   onSaveReportToProject: (report: RunReport) => void;
   onOpenDispatchMonitor: (status?: DispatchStatusFilter, scope?: DispatchScope) => void;
-  onSavePlanAsSkill: (name: string, description: string, steps: number) => void;
+  onSaveCurrentFlow: () => void;
 }) {
   const text = copy[lang];
   const showEmpty = view === "new";
@@ -5646,13 +5663,6 @@ function SidePanel({
   const [planPreferencesOpen, setPlanPreferencesOpen] = useState(false);
   const [expandedPreviousRunIds, setExpandedPreviousRunIds] = useState<string[]>([]);
   const [selectedStepLog, setSelectedStepLog] = useState<{ step: PlanStep; index: number } | null>(null);
-  const [saveSkillOpen, setSaveSkillOpen] = useState(false);
-  const [skillName, setSkillName] = useState(lang === "zh" ? "DLL3 双抗预测模版" : "DLL3 bispecific prediction Template");
-  const [skillDescription, setSkillDescription] = useState(
-    lang === "zh"
-      ? "保存当前 Plan 的节点流程，后续可作为标准模版复用。"
-      : "Save the current Plan nodes as a reusable Template.",
-  );
   const progressPercent = useMemo(() => {
     const doneCount = steps.filter((step) => step.status === "done").length;
     const hasRunning = steps.some((step) => step.status === "running");
@@ -5711,18 +5721,6 @@ function SidePanel({
     onToggleFiles(ids, !allSelected);
   };
 
-  const handleConfirmSaveSkill = (event: React.FormEvent) => {
-    event.preventDefault();
-    const nextName = skillName.trim();
-    if (!nextName) {
-      toast.error(lang === "zh" ? "模版名称不能为空" : "Template name is required");
-      return;
-    }
-
-    onSavePlanAsSkill(nextName, skillDescription.trim(), steps.length);
-    setSaveSkillOpen(false);
-  };
-
   return (
     <aside className="flex h-full min-h-0 flex-col rounded-[24px] border border-white/70 bg-white/84 shadow-[0_16px_40px_rgba(15,23,42,0.045)] backdrop-blur">
       <div className="border-b border-slate-200/80 px-4 py-4">
@@ -5767,11 +5765,12 @@ function SidePanel({
                       {text.flowGraph}
                     </button>
                     <button
-                      onClick={() => setSaveSkillOpen(true)}
+                      onClick={onSaveCurrentFlow}
+                      aria-label={lang === "zh" ? "将当前流程保存为 Skill" : "Save current workflow as Skill"}
                       className="inline-flex items-center gap-1 rounded-full border border-emerald-100 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 transition hover:bg-emerald-100 active:scale-[0.97]"
                     >
                       <Save className="h-3 w-3" />
-                      {lang === "zh" ? "保存模版" : "Save Template"}
+                      {lang === "zh" ? "保存为 Skill" : "Save as Skill"}
                     </button>
                   </div>
                 </div>
@@ -5820,56 +5819,8 @@ function SidePanel({
                   </div>
                 ) : null}
               </div>
-              <WorkflowFlowDrawer lang={lang} open={flowOpen} steps={steps} onOpenChange={setFlowOpen} />
-              <Dialog open={saveSkillOpen} onOpenChange={setSaveSkillOpen}>
-                <DialogContent className="rounded-[24px] border-white/70 bg-white p-0 shadow-[0_24px_80px_rgba(15,23,42,0.18)] sm:max-w-[500px]">
-                  <DialogHeader className="border-b border-slate-100 px-5 py-4">
-                    <DialogTitle className="text-[15px] font-semibold text-[#070261]">
-                      {lang === "zh" ? "保存为模版" : "Save as Template"}
-                    </DialogTitle>
-                    <p className="mt-1 text-[12px] leading-5 text-slate-500">
-                      {lang === "zh"
-                        ? "将当前 Plan 节点流程保存为可复用模版，后续可在“我的资源”中管理权限和分享对象。"
-                        : "Save the current Plan as a reusable Template. Manage permissions and sharing in My Resources later."}
-                    </p>
-                  </DialogHeader>
-                  <form onSubmit={handleConfirmSaveSkill} className="grid gap-4 px-5 py-5">
-                    <label className="grid gap-1.5">
-                      <span className="text-[11px] font-medium text-slate-500">{lang === "zh" ? "模版名称" : "Template name"}</span>
-                      <input
-                        value={skillName}
-                        onChange={(event) => setSkillName(event.target.value)}
-                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[13px] text-slate-800 outline-none transition focus:border-[rgba(23,36,216,0.3)]"
-                      />
-                    </label>
-                    <label className="grid gap-1.5">
-                      <span className="text-[11px] font-medium text-slate-500">{lang === "zh" ? "描述" : "Description"}</span>
-                      <textarea
-                        value={skillDescription}
-                        onChange={(event) => setSkillDescription(event.target.value)}
-                        rows={4}
-                        className="resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-[13px] leading-6 text-slate-700 outline-none transition placeholder:text-slate-300 focus:border-[rgba(23,36,216,0.3)]"
-                        placeholder={lang === "zh" ? "说明这个模版适合复用的场景" : "Describe when this Template should be reused"}
-                      />
-                    </label>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSaveSkillOpen(false)}
-                        className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[12px] font-medium text-slate-500 transition hover:text-slate-700"
-                      >
-                        {lang === "zh" ? "取消" : "Cancel"}
-                      </button>
-                      <button
-                        type="submit"
-                        className="rounded-xl bg-[#161FAD] px-4 py-2 text-[12px] font-semibold text-white transition hover:bg-[#111996] active:scale-[0.97]"
-                      >
-                        {lang === "zh" ? "保存" : "Save"}
-                      </button>
-                    </div>
-                  </form>
-                </DialogContent>
-              </Dialog>
+              <WorkflowFlowDrawer lang={lang} open={flowOpen} steps={steps} onOpenChange={setFlowOpen} onSaveSkill={onSaveCurrentFlow} />
+
               <div className="space-y-3">
                 {steps.map((step, index) => {
                   const style = statusStyles[step.status];
@@ -6190,6 +6141,14 @@ export default function Home() {
   const [activeScenarioId, setActiveScenarioId] = useState<ScenarioId>("dll3");
   const [sideTab, setSideTab] = useState<SideTab>("plan");
   const [composerValue, setComposerValue] = useState("");
+  const [selectedResource, setSelectedResource] = useState<UserResource | null>(null);
+  const [resourcePreviewRequest, setResourcePreviewRequest] = useState("");
+  const [selectedConversationContent, setSelectedConversationContent] = useState("");
+  const [pendingConversationSkill, setPendingConversationSkill] = useState<ConversationSkillDraft | null>(null);
+  useEffect(() => {
+    if (mainView === "my-resources") window.history.replaceState(null, "", window.location.pathname + window.location.search + "#my-resources");
+    else if (window.location.hash === "#my-resources") window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }, [mainView]);
   const [selectedFileId, setSelectedFileId] = useState<string>("");
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -6323,7 +6282,44 @@ export default function Home() {
     setIgnoredDocIds([]);
   };
 
+  const currentFlowDraft = (): ConversationSkillDraft | null => {
+    if (activeView === "new" || !runtimeSteps.length) return null;
+    const title = pick(lang, activeScenario.title);
+    const instructions = runtimeSteps.map((step, index) => {
+      const instruction = pick(lang, step.detail).replace(/^正在/, "").replace(/^Currently\s+|^Running\s+/i, "");
+      return (index + 1) + ". " + pick(lang, step.title) + "\n   " + instruction;
+    }).join("\n\n");
+    const content = lang === "zh"
+      ? "## 适用场景\n复用「" + title + "」的步骤定义。\n\n## 输入\n- {{input_files}}：本次输入文件，由调用者重新提供。\n- {{task_requirements}}：本次任务目标、约束及参数要求。\n\n## 执行步骤\n" + instructions + "\n\n## 参数与确认\n沿用流程定义中的默认设置。每次变化的文件、路径及参数由调用者提供；缺失时先询问。先确认本次计划，涉及 HPC 的步骤在提交前确认具体参数。\n\n## 输出\n按上述步骤产出本次结果与执行记录，不复用历史运行结果。\n\n## 工具依赖\n按当前步骤所引用的平台工具，在调用时核对工具标识、可用性和调用者授权；缺失时明确提示，不静默替换。"
+      : "## Purpose\nReuse the steps of “" + title + "”.\n\n## Inputs\n- {{input_files}}: new files supplied by the caller.\n- {{task_requirements}}: current goals, constraints and parameters.\n\n## Steps\n" + instructions + "\n\n## Parameters and confirmation\nUse declared defaults. Request variable inputs and missing parameters from the caller. Confirm the plan and HPC parameters before submission.\n\n## Outputs\nProduce new results and execution records; do not reuse past results.\n\n## Tool dependencies\nResolve the tools referenced by these steps and check caller permissions before invocation. Report missing tools without silent substitutions.";
+    return { name: title.replace(/工作流程$|流程$/, "") + (lang === "zh" ? " Skill" : " Skill"), description: lang === "zh" ? "复用「" + title + "」的 " + runtimeSteps.length + " 个步骤，调用时提供新的输入与任务要求。" : "Reuse " + runtimeSteps.length + " steps from “" + title + "” with new inputs.", content, source: lang === "zh" ? "当前会话的流程定义" : "Current conversation workflow", flow: { title, stepCount: runtimeSteps.length } };
+  };
+  const handleSaveCurrentFlow = () => {
+    const draft = currentFlowDraft();
+    if (!draft) { toast.message(lang === "zh" ? "当前会话没有可保存的流程。" : "No workflow is available in this conversation."); return; }
+    setPendingConversationSkill(draft);
+  };
+  const handleConversationSend = (latest = "") => {
+    if (isSaveSkillRequest(composerValue)) {
+      const plan = runtimeSteps.map((step, index) => (index + 1) + ". " + pick(lang, step.title) + "\n" + pick(lang, step.detail)).join("\n\n");
+      const parsed = conversationSkillDraft(composerValue, selectedConversationContent, latest, activeView === "new" ? "" : plan);
+      if (parsed.source === "当前执行计划") {
+        const flowDraft = currentFlowDraft();
+        if (!flowDraft) { toast.message(lang === "zh" ? "当前会话没有可保存的流程，请先打开已有流程。" : "Open an existing workflow before saving it."); return true; }
+        setPendingConversationSkill({ ...flowDraft, name: parsed.name || flowDraft.name });
+      } else setPendingConversationSkill(parsed);
+      return true;
+    }
+    return false;
+  };
   const handleStart = () => {
+    if (handleConversationSend(resourcePreviewRequest ? selectedResource?.content : "")) return;
+    if (selectedResource) {
+      if (!composerValue.trim()) return;
+      setResourcePreviewRequest(composerValue);
+      setComposerValue("");
+      return;
+    }
     const isLiteConversation = activeScenario.kind === "chat" || activeScenario.kind === "stream";
     setRuntimeSteps(
       isLiteConversation
@@ -6372,6 +6368,9 @@ export default function Home() {
   };
 
   const handleNewConversation = () => {
+    setSelectedConversationContent("");
+    setSelectedResource(null);
+    setResourcePreviewRequest("");
     if (workflowTimerRef.current) {
       window.clearTimeout(workflowTimerRef.current);
       workflowTimerRef.current = null;
@@ -6531,21 +6530,6 @@ export default function Home() {
     toast.success(`${text.savedToProjectData}: ${folderName}`);
   };
 
-  const handleSavePlanAsSkill = (name: string, description: string, steps: number) => {
-    const resource = addUserResource({
-      kind: "skill",
-      name,
-      description: description || (lang === "zh" ? "由当前 Plan 保存的可复用模版。" : "Reusable Template saved from the current Plan."),
-      category: lang === "zh" ? "抗体设计" : "Antibody design",
-      owner: "mine",
-      permission: "private",
-      sharedWith: [],
-      steps,
-    });
-
-    toast.success(lang === "zh" ? `已保存到我的资源：${resource.name}` : `Saved to My Resources: ${resource.name}`);
-  };
-
   const handleUserMenuAction = (action: UserMenuAction) => {
     if (action === "language") {
       const nextLang: Lang = lang === "zh" ? "en" : "zh";
@@ -6622,7 +6606,11 @@ export default function Home() {
           ) : mainView === "resource" ? (
             <ResourcePanel lang={lang} />
           ) : mainView === "my-resources" ? (
-            <ResourcePanel lang={lang} mode="mine" />
+            <MyResources lang={lang} onCall={(resource) => {
+              handleNewConversation();
+              setSelectedResource({ ...resource, content: resourceContent(resource) });
+              setComposerValue(lang === "zh" ? "请使用「" + resource.name + "」完成本次任务。\n\n本次输入与要求：" : "Use “" + resource.name + "” for this task.\n\nInputs and requirements:");
+            }} />
           ) : mainView === "agent-preferences" ? (
             <AgentPreferencePanel lang={lang} />
           ) : mainView === "create-project" ? (
@@ -6630,6 +6618,17 @@ export default function Home() {
           ) : mainView === "user-center" ? (
             <UserCenter initialTab={userCenterTab} lang={lang} />
           ) : activeView === "new" ? (
+            <div className="flex h-full min-h-0 flex-col gap-3">
+            {selectedResource && <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-[#848CFE]/30 bg-white/90 px-5 py-3">
+              <Zap className="h-4 w-4 text-[#161FAD]" />
+              <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-semibold text-[#070261]">{lang === "zh" ? "已选择资源：" : "Selected resource: "}{selectedResource.name}</p><p className="mt-1 text-[11px] text-slate-400">{lang === "zh" ? "已载入内容快照 · 补充本次输入后发送" : "Content snapshot loaded · Add inputs before sending"}</p></div>
+              <button aria-label={lang === "zh" ? "移除所选资源" : "Remove selected resource"} onClick={() => { setSelectedResource(null); setResourcePreviewRequest(""); setComposerValue(""); }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50"><X className="h-4 w-4" /></button>
+            </div>}
+            {selectedResource && resourcePreviewRequest && <div className="max-h-[45vh] shrink-0 space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5">
+              <p className="whitespace-pre-wrap text-[13px] leading-6 text-slate-700">{resourcePreviewRequest}</p>
+              <div className="rounded-xl bg-[#F8FAFF] p-4"><p className="text-[12px] font-semibold text-[#161FAD]">{lang === "zh" ? "Agent · 执行状态" : "Agent · Execution status"}</p><p className="mt-2 text-[12px] leading-6 text-slate-600">{lang === "zh" ? "暂时无法开始执行。所选 Skill 与本次输入已保留，请稍后重试。尚未提交计算任务。" : "Execution could not start. Your Skill and inputs are retained. Please retry later. No compute job was submitted."}</p><details className="mt-3 text-[12px] text-slate-500"><summary className="cursor-pointer">{lang === "zh" ? "查看本次载入的资源内容" : "View loaded resource content"}</summary><pre className="mt-3 whitespace-pre-wrap break-words font-mono text-[11px] leading-6">{selectedResource.content}</pre></details></div>
+            </div>}
+            <div className="min-h-0 flex-1">
             <NewTaskWorkspace
               attachedInputs={attachedInputs}
               adoptedDocIds={adoptedDocIds}
@@ -6657,6 +6656,8 @@ export default function Home() {
               onRemoveAttachedInput={handleRemoveAttachedInput}
               onStart={handleStart}
             />
+            </div>
+            </div>
           ) : (
             <RunningWorkspace
               attachedInputs={attachedInputs}
@@ -6671,6 +6672,9 @@ export default function Home() {
               reports={activeScenario.reports}
               prompt={composerValue}
               onDownloadReport={handleDownloadReport}
+              onSend={(latest) => { if (!handleConversationSend(latest)) toast.message(lang === "zh" ? "暂时无法处理本次请求，输入已保留，请稍后重试。" : "Unable to process this request. Your input is retained; please retry later."); }}
+              onSaveContent={(content) => setPendingConversationSkill({ name: "", content, source: "所选 Agent 回复" })}
+              onSelectContent={setSelectedConversationContent}
               onOpenResourceDialog={() => setAttachDialogVariant("resource")}
               onOpenUploadDialog={() => setAttachDialogVariant("upload")}
               onPromptChange={setComposerValue}
@@ -6711,7 +6715,7 @@ export default function Home() {
               onSaveFilesToProject={openBatchSaveDialog}
               onSaveReportToProject={handleSaveReportToProject}
               onOpenDispatchMonitor={handleOpenDispatchMonitor}
-              onSavePlanAsSkill={handleSavePlanAsSkill}
+              onSaveCurrentFlow={handleSaveCurrentFlow}
             />
           ) : null}
         </div>
@@ -6804,6 +6808,7 @@ export default function Home() {
           </DialogContent>
         </Dialog>
       </div>
+      <SaveConversationSkill draft={pendingConversationSkill} lang={lang} onClose={() => setPendingConversationSkill(null)} onView={() => setMainView("my-resources")} />
     </div>
   );
 }

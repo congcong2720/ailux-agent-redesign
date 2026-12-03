@@ -1,0 +1,273 @@
+import { useEffect, useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { useProject } from "@/contexts/ProjectContext";
+import { toast } from "sonner";
+
+export type ConversationSkillDraft = {
+  name: string;
+  content: string;
+  source: string;
+  description?: string;
+  flow?: { title: string; stepCount: number };
+};
+
+export function isSaveSkillRequest(text: string) {
+  return /(?:保存|存成|存为|固化|save|store)[\s\S]*skill|skill[\s\S]*(?:保存|存下来|save)|(?:保存|存入|存到)[\s\S]*(?:我的资源|个人资源)|(?:流程|计划)[\s\S]*(?:保存|存下来)|(?:保存|存下)[\s\S]*(?:当前|这个|本次).{0,6}(?:流程|计划)/i.test(
+    text
+  );
+}
+
+export function conversationSkillDraft(
+  text: string,
+  selection: string,
+  latest: string,
+  plan: string
+): ConversationSkillDraft {
+  const name =
+    text
+      .match(
+        /(?:命名为|名称为|叫做|叫|named?\s*)[：:\s]*[「“"]?([^」”"\n，,。]+)[」”"]?/i
+      )?.[1]
+      ?.trim() || "";
+  // Explicit content wins; an explicit current-flow reference beats a stale selection.
+  const explicit =
+    text.match(/(?:把|将)[「“"]([\s\S]+?)[」”"]\s*(?:保存|存为|存成)/)?.[1] ||
+    text.match(/(?:内容|如下|下面(?:这段)?(?:内容)?)[：:]\s*([\s\S]+)$/)?.[1] ||
+    text.match(/skill[^\n：:]*[：:]\s*\n?([\s\S]+)$/i)?.[1];
+  if (explicit?.trim())
+    return { name, content: explicit.trim(), source: "本次指定的内容" };
+  if (
+    /(?:当前|这个|这段|上面|刚才).*(?:流程|计划)|(?:流程|计划).*(?:保存|skill)|(?:current|this)\s+(?:workflow|plan|flow)/i.test(
+      text
+    )
+  )
+    return { name, content: plan, source: "当前执行计划" };
+  if (selection.trim())
+    return { name, content: selection.trim(), source: "对话中选中的内容" };
+  if (
+    /(?:上一段|上面|刚才|这段|这个).*(?:回答|回复|内容)|(?:回答|回复).*(?:保存|skill)/i.test(
+      text
+    )
+  )
+    return { name, content: latest, source: "最近一条 Agent 回复" };
+  return {
+    name,
+    content: "",
+    source: "请指定或粘贴要保存的内容，避免保存整段会话",
+  };
+}
+
+export function SaveConversationSkill({
+  draft,
+  lang,
+  onClose,
+  onView,
+}: {
+  draft: ConversationSkillDraft | null;
+  lang: "zh" | "en";
+  onClose: () => void;
+  onView: () => void;
+}) {
+  const { addUserResource } = useProject();
+  const [name, setName] = useState("");
+  const [content, setContent] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [contentEditing, setContentEditing] = useState(false);
+  const t = (zh: string, en: string) => (lang === "zh" ? zh : en);
+  useEffect(() => {
+    setName(draft?.name || "");
+    setContent(draft?.content || "");
+    setDescription(draft?.description || "");
+    setError("");
+    setSaving(false);
+    setContentEditing(!draft?.content);
+  }, [draft]);
+  const field =
+    "rounded-xl border border-slate-200 p-3 text-[13px] outline-none focus:border-[#848CFE]";
+  return (
+    <Dialog
+      open={!!draft}
+      onOpenChange={open => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden rounded-2xl sm:max-w-[600px]">
+        <DialogHeader>
+          <DialogTitle>
+            {draft?.flow
+              ? t("将当前流程保存为 Skill", "Save current workflow as Skill")
+              : t(
+                  "将对话内容保存为 Skill",
+                  "Save conversation content as Skill"
+                )}
+          </DialogTitle>
+          <DialogDescription>
+            {t(
+              "确认保存内容，默认仅自己可用。保存定义不会启动或重跑任务。",
+              "Review the content. Private by default. Saving does not start or rerun tasks."
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <p className="rounded-xl bg-[#F8FAFF] px-3 py-2 text-[12px] text-slate-500">
+          {t("来源：", "Source: ")}
+          {draft?.source}
+        </p>
+        {draft?.flow && (
+          <div className="rounded-xl border border-slate-200 p-3 text-[12px] leading-6 text-slate-600">
+            <p className="font-medium text-[#070261]">
+              {draft.flow.title} · {draft.flow.stepCount} {t("个步骤", "steps")}
+            </p>
+            <p>
+              {t(
+                "保存当前流程定义与默认说明；本次文件、运行状态和历史结果不会一并保存。变化的输入在下次调用时提供。",
+                "Saves the current definition. Files, run status and past results are excluded. Variable inputs are provided at invocation."
+              )}
+            </p>
+          </div>
+        )}
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={e => {
+            e.preventDefault();
+            if (saving) return;
+            if (!name.trim() || !description.trim() || !content.trim()) {
+              setError(
+                t(
+                  "请填写 Skill 名称、使用说明，并指定要保存的内容。",
+                  "Specify a Skill name, usage description and content."
+                )
+              );
+              return;
+            }
+            setSaving(true);
+            try {
+              const resource = addUserResource({
+                kind: "tool",
+                name: name.trim(),
+                description: description.trim(),
+                content: content.trim(),
+                category: "个人资源",
+                owner: "mine",
+                permission: "private",
+                sharedWith: [],
+                steps: draft?.flow?.stepCount,
+              });
+              onClose();
+              toast.success(
+                t("已保存 Skill：", "Skill saved: ") + resource.name,
+                {
+                  action: {
+                    label: t("查看我的资源", "View resources"),
+                    onClick: onView,
+                  },
+                }
+              );
+            } catch {
+              setError(
+                t(
+                  "保存失败，内容已保留，请重试。",
+                  "Save failed. Your content is retained."
+                )
+              );
+              setSaving(false);
+            }
+          }}
+        >
+          <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto pr-1">
+            <label className="grid gap-2 text-[12px] text-slate-600">
+              {t("Skill 名称", "Skill name")}
+              <input
+                aria-label={t("Skill 名称", "Skill name")}
+                className={field}
+                maxLength={100}
+                value={name}
+                onChange={e => {
+                  setName(e.target.value);
+                  setError("");
+                }}
+                placeholder={t(
+                  "例如：抗体结构检查",
+                  "e.g. Antibody structure check"
+                )}
+              />
+            </label>
+            <label className="grid gap-2 text-[12px] text-slate-600">
+              {t("使用说明", "Usage description")}
+              <input
+                aria-label={t("使用说明", "Usage description")}
+                aria-required="true"
+                placeholder={t(
+                  "什么情况下使用，能完成什么任务",
+                  "When to use it and what it accomplishes"
+                )}
+                className={field}
+                maxLength={300}
+                value={description}
+                onChange={e => setDescription(e.target.value)}
+              />
+            </label>
+            <div className="grid gap-2 text-[12px] text-slate-600">
+              {t("保存内容", "Content to save")}
+              {!contentEditing && (
+                <>
+                  <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-[#F8FAFF] p-3 text-[12px] leading-6 text-slate-600">
+                    {content}
+                  </pre>
+                  <button
+                    type="button"
+                    onClick={() => setContentEditing(true)}
+                    className="w-fit text-[11px] text-[#161FAD]"
+                  >
+                    {t("调整内容", "Edit content")}
+                  </button>
+                </>
+              )}
+              {contentEditing && (
+                <textarea
+                  aria-label={t("保存内容", "Content to save")}
+                  className={field + " font-mono leading-6"}
+                  rows={10}
+                  value={content}
+                  onChange={e => {
+                    setContent(e.target.value);
+                    setError("");
+                  }}
+                  placeholder={t(
+                    "选择对话段落，或在这里粘贴需要复用的说明。",
+                    "Select conversation text or paste reusable instructions here."
+                  )}
+                />
+              )}
+            </div>
+          </div>
+          {error && (
+            <p role="alert" className="text-[12px] text-red-600">
+              {error}
+            </p>
+          )}
+          <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-slate-100 pt-4">
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t("取消", "Cancel")}
+            </Button>
+            <Button
+              type="submit"
+              disabled={saving}
+              className="bg-[#161FAD] hover:bg-[#070261]"
+            >
+              {t("确认保存 Skill", "Save Skill")}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
