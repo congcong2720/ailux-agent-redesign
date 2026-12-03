@@ -38,7 +38,7 @@ import { useProject, type UserResource } from "@/contexts/ProjectContext";
 import { toast } from "sonner";
 import { UploadSkillDialog } from "./UploadSkillDialog";
 import { downloadCurrentSkillPackage } from "@/lib/skillPackage";
-import { latestPersonalResources, skillVersion, skillIdentity, importedSourceAvailable } from "@/lib/skillVersions";
+import { latestPersonalResources, displaySkillVersion, skillVersion, skillIdentity, importedSourceAvailable } from "@/lib/skillVersions";
 import { declaredSkillTools, downloadSkillMarkdown } from "@/lib/skillFormat";
 
 export function resourceContent(r: UserResource) {
@@ -208,7 +208,7 @@ export function MyResources({
   };
   const fields = (
     <>
-      <label className="grid gap-2 text-[12px] font-medium text-slate-600">
+      <label className="flex flex-col gap-2 text-[12px] font-medium text-slate-600">
         {t("名称", "Name")}{" "}
         <span className="sr-only">{t("必填", "required")}</span>
         <input
@@ -217,22 +217,23 @@ export function MyResources({
           aria-required="true"
           value={draft.name}
           onChange={e => patch({ name: e.target.value })}
-          className={field}
+          className={field + " h-11 shrink-0"}
           placeholder={t(
             "例如：Rosetta 能量特征计算",
             "e.g. Rosetta energy calculation"
           )}
         />
       </label>
-      <label className="grid gap-2 text-[12px] font-medium text-slate-600">
+      <label className="flex flex-col gap-2 text-[12px] font-medium text-slate-600">
         {t("使用说明", "Usage description")}
-        <input
+        <textarea
+          rows={3}
           maxLength={300}
           aria-label={t("使用说明", "Usage description")}
           aria-required="true"
           value={draft.description}
           onChange={e => patch({ description: e.target.value })}
-          className={field}
+          className={field + " min-h-[88px] resize-y leading-6"}
           placeholder={t(
             "什么情况下使用，能完成什么任务",
             "When to use this Skill and what it accomplishes"
@@ -251,7 +252,7 @@ export function MyResources({
     </>
   );
   const addPublic = (r: UserResource) => {
-    try { importUserResource(r.id); close(); setResourceScope("personal"); toast.success(t("已添加到我的资源，固定使用 v", "Added with pinned version v") + skillVersion(r)); }
+    try { importUserResource(r.id); close(); setResourceScope("personal"); toast.success(t("已添加到我的资源，固定使用 v", "Added with pinned version v") + displaySkillVersion(r)); }
     catch { toast.error(t("添加失败，该 Skill 可能已撤销分享。", "Could not add this Skill.")); }
   };
   const call = (r: UserResource) => {
@@ -389,7 +390,7 @@ export function MyResources({
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate text-[13px] font-semibold text-slate-800">
-                    <span>{r.name}</span><span className="ml-2 text-[10px] font-normal text-slate-400">v{skillVersion(r)}</span>
+                    <span>{r.name}</span><span className="ml-2 text-[10px] font-normal text-slate-400">v{displaySkillVersion(r)}</span>
                   </span>
                   <span className="mt-1 block truncate text-[11px] text-slate-500">
                     {r.description || t("暂无用途说明", "No purpose added")}
@@ -521,10 +522,10 @@ export function MyResources({
         <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-[580px]">
           <SheetHeader className="border-b border-slate-100 p-6">
             <SheetTitle className="text-[#070261]">
-              {editing ? t("编辑资源", "Edit resource") : selected?.name}
+              {editing ? t("编辑 Skill 信息", "Edit Skill info") : selected?.name}
             </SheetTitle>
             <SheetDescription>
-              {selected?.permission === "public"
+              {editing ? t("仅修改名称和使用说明，不改变当前版本。", "Edit name and description without changing the version.") : selected?.permission === "public"
                 ? t(
                     "公开 Skill · 添加到我的资源后调用，版本不会自动替换",
                     "Public Skill · Add a pinned version before invocation"
@@ -548,7 +549,7 @@ export function MyResources({
           </SheetHeader>
           {editing ? (
             <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
-              <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto p-6">
+              <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-6">
                 {fields}
               </div>
               <footer className="flex justify-end gap-2 border-t border-slate-100 p-5">
@@ -567,7 +568,7 @@ export function MyResources({
           ) : (
             <>
               <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-6">
-                <div className="flex flex-wrap items-center gap-2 text-[12px]"><span className="rounded-lg bg-[#161FAD]/8 px-3 py-1 text-[#161FAD]">v{selected && skillVersion(selected)}</span>{selected?.owner === "mine" && <select aria-label={t("查看版本", "View version")} value={selected.id} onChange={e => { const version = userResources.find(r => r.id === e.target.value); if (version) open(version); }} className="rounded-lg border border-slate-200 px-2 py-1">{userResources.filter(r => r.owner === "mine" && skillIdentity(r) === skillIdentity(selected)).sort((a,b) => skillVersion(b)-skillVersion(a)).map(r => <option key={r.id} value={r.id}>v{skillVersion(r)} · {r.updatedAt}</option>)}</select>}{selected?.sourceName && <span className="text-slate-400">{t("来源：", "Source: ")}{selected.sourceName} · v{selected.sourceVersion ?? 1}</span>}</div>
+                <div className="flex flex-wrap items-center gap-2 text-[12px]"><span className="rounded-lg bg-[#161FAD]/8 px-3 py-1 text-[#161FAD]">v{selected && displaySkillVersion(selected)}</span>{selected?.owner === "mine" && <select aria-label={t("查看版本", "View version")} value={selected.id} onChange={e => { const version = userResources.find(r => r.id === e.target.value); if (version) open(version); }} className="rounded-lg border border-slate-200 px-2 py-1">{userResources.filter(r => r.owner === "mine" && skillIdentity(r) === skillIdentity(selected)).sort((a,b) => skillVersion(b)-skillVersion(a)).map(r => <option key={r.id} value={r.id}>v{displaySkillVersion(r)} · {r.updatedAt}</option>)}</select>}{selected?.sourceName && <span className="text-slate-400">{t("来源：", "Source: ")}{selected.sourceName} · v{selected.sourceVersionLabel ?? selected.sourceVersion ?? 1}</span>}</div>
                 <dl className="grid grid-cols-2 gap-4 text-[12px]">
                   <div>
                     <dt className="text-slate-400">{t("创建者", "Creator")}</dt>

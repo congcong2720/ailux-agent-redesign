@@ -9,7 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import type { UserResource } from "@/contexts/ProjectContext";
 import { buildSkillPackage, scriptFilesFromContent, saveSkillSource, deleteSkillSource, type SkillAttachment } from "@/lib/skillPackage";
-import { skillVersion } from "@/lib/skillVersions";
+import { skillVersion, displaySkillVersion, suggestNextVersion, normalizeVersionLabel, compareVersionLabels } from "@/lib/skillVersions";
 import { useProject } from "@/contexts/ProjectContext";
 import { toast } from "sonner";
 
@@ -83,6 +83,7 @@ export function SaveConversationSkill({
 }) {
   const { addUserResource, saveUserResourceVersion } = useProject();
   const generation = useRef(0);
+  const [versionLabel, setVersionLabel] = useState("1.0.0");
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
   const [description, setDescription] = useState("");
@@ -92,6 +93,7 @@ export function SaveConversationSkill({
   const t = (zh: string, en: string) => (lang === "zh" ? zh : en);
   useEffect(() => {
     generation.current++;
+    setVersionLabel(draft?.baseResource?.owner === "mine" ? suggestNextVersion(draft.baseResource) : "1.0.0");
     setName(draft?.name || "");
     setContent(draft?.content || "");
     setDescription(draft?.description || "");
@@ -129,7 +131,7 @@ export function SaveConversationSkill({
           {t("来源：", "Source: ")}
           {draft?.source}
         </p>
-        <p className="text-[12px] text-[#161FAD]">{draft?.baseResource ? (draft.baseResource.owner === "mine" ? "v" + skillVersion(draft.baseResource) + " → v" + (skillVersion(draft.baseResource) + 1) : t("保存为我的副本 v1", "Save as my copy v1")) : t("新建版本 v1", "New version v1")} · {t("旧版本与已添加的内容保持不变", "Existing versions remain unchanged")}</p>
+        <p className="text-[12px] text-[#161FAD]">{draft?.baseResource ? (draft.baseResource.owner === "mine" ? "v" + displaySkillVersion(draft.baseResource) + " → v" + versionLabel : t("保存为我的副本 v", "Save as my copy v") + versionLabel) : t("新建版本 v", "New version v") + versionLabel} · {t("旧版本与已添加的内容保持不变", "Existing versions remain unchanged")}</p>
         {(draft?.files?.length || draft?.baseResource?.sourcePackage || /```(?:python|py|javascript|js|typescript|ts|bash|sh)/i.test(draft?.content ?? "")) ? <p className="text-[12px] leading-6 text-slate-500">{t("已有脚本和配套文件随 Skill 包保存，无需再次生成。", "Existing scripts and supporting files are retained without regeneration.")}{draft?.files?.length ? "（" + draft.files.length + t(" 个文件）", " files)") : ""}</p> : null}
         {draft?.flow && (
           <div className="rounded-xl border border-slate-200 p-3 text-[12px] leading-6 text-slate-600">
@@ -158,19 +160,23 @@ export function SaveConversationSkill({
               );
               return;
             }
+            try {
+              normalizeVersionLabel(versionLabel);
+              if (draft?.baseResource?.owner === "mine" && compareVersionLabels(versionLabel, displaySkillVersion(draft.baseResource)) <= 0) throw new Error("新版本号需高于当前版本。");
+            } catch (e) { setError((e as Error).message); return; }
             setSaving(true);
             const saveGeneration = generation.current;
             let sourceId: string | undefined;
             try {
-              const bundle = await buildSkillPackage({ name: name.trim(), description: description.trim(), content: content.trim(), sourcePackage: draft?.baseResource?.sourcePackage }, draft?.files ?? scriptFilesFromContent(content));
+              const bundle = await buildSkillPackage({ name: name.trim(), description: description.trim(), content: content.trim(), versionLabel: normalizeVersionLabel(versionLabel), sourcePackage: draft?.baseResource?.sourcePackage }, draft?.files ?? scriptFilesFromContent(content));
               if (saveGeneration !== generation.current) return;
               sourceId = crypto.randomUUID();
               await saveSkillSource(sourceId, bundle.file);
               if (saveGeneration !== generation.current) { await deleteSkillSource(sourceId); return; }
               const sourcePackage = { ...bundle.parsed.source, id: sourceId };
               const resource = draft?.baseResource
-                ? saveUserResourceVersion(draft.baseResource, content.trim(), sourcePackage, draft.changeSummary ?? "通过对话修改")
-                : addUserResource({ kind: "tool", name: name.trim(), description: description.trim(), content: content.trim(), fileName: bundle.file.name, sourcePackage, category: "个人资源", owner: "mine", permission: "private", sharedWith: [], steps: draft?.flow?.stepCount });
+                ? saveUserResourceVersion(draft.baseResource, content.trim(), sourcePackage, draft.changeSummary ?? "通过对话修改", versionLabel)
+                : addUserResource({ versionLabel: normalizeVersionLabel(versionLabel), kind: "tool", name: name.trim(), description: description.trim(), content: content.trim(), fileName: bundle.file.name, sourcePackage, category: "个人资源", owner: "mine", permission: "private", sharedWith: [], steps: draft?.flow?.stepCount });
               onClose();
               toast.success(
                 t("已保存 Skill：", "Skill saved: ") + resource.name,
@@ -193,7 +199,7 @@ export function SaveConversationSkill({
             }
           }}
         >
-          <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto pr-1">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
             <label className="grid gap-2 text-[12px] text-slate-600">
               {t("Skill 名称", "Skill name")}
               <input
@@ -228,6 +234,7 @@ export function SaveConversationSkill({
                 onChange={e => setDescription(e.target.value)}
               />
             </label>
+            <label className="flex flex-col gap-2 text-[12px] text-slate-600">{t("版本号", "Version")}<input aria-label={t("版本号", "Version")} value={versionLabel} onChange={e => { setVersionLabel(e.target.value); setError(""); }} maxLength={20} placeholder="1.0.0" className={field + " h-10"} /><span className="text-[11px] text-slate-400">{draft?.baseResource?.owner === "mine" ? t("新版本号需高于当前版本，不覆盖已保存版本。", "Use a higher version; saved versions remain unchanged.") : t("默认 1.0.0，可按自己的版本规则填写。", "Defaults to 1.0.0. You may choose your version.")}</span></label>
             <div className="grid gap-2 text-[12px] text-slate-600">
               {t("保存内容", "Content to save")}
               {!contentEditing && (

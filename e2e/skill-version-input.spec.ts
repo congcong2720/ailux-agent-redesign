@@ -1,0 +1,32 @@
+import { test, expect } from '@playwright/test';
+import { unzipSync, strFromU8 } from 'fflate';
+import { readFile } from 'node:fs/promises';
+test.use({channel:process.env.PLAYWRIGHT_CHANNEL});
+test('upload reads editable version, exports it and uses compact metadata fields',async({page})=>{
+ await page.goto('/#my-resources');await page.getByRole('button',{name:'上传 Skill',exact:true}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByLabel('上传资源文件').setInputFiles({name:'SKILL.md',mimeType:'text/markdown',buffer:Buffer.from('---\nname: 自填版本检查\ndescription: 检查版本填写\nversion: 2.4.0\n---\n\n检查输入并整理结果。')});
+ await expect(dialog.getByLabel('版本号',{exact:true})).toHaveValue('2.4.0');
+ await dialog.getByLabel('版本号',{exact:true}).fill('invalid');await dialog.getByRole('button',{name:'保存到我的资源',exact:true}).click();
+ await expect(dialog.getByRole('alert')).toContainText('版本号');
+ await dialog.getByLabel('版本号',{exact:true}).fill('2.5.0');await dialog.getByRole('button',{name:'保存到我的资源',exact:true}).click();await expect(dialog).toHaveCount(0);
+ const data=await page.evaluate(()=>JSON.parse(localStorage.getItem('ailux-personal-resources-v1')!));expect(data[0].versionLabel).toBe('2.5.0');
+ await page.getByText('自填版本检查',{exact:true}).click();
+ const pending=page.waitForEvent('download');await page.getByRole('button',{name:'下载 Skill 包 ↓',exact:true}).click();
+ const download=await pending;expect(download.suggestedFilename()).toBe('自填版本检查-v2.5.0.zip');expect(strFromU8(unzipSync(await readFile((await download.path())!))['SKILL.md'])).toContain('version: 2.5.0');
+ await page.getByRole('button',{name:'编辑信息',exact:true}).click();
+ const nameBox=await page.getByLabel('名称',{exact:true}).boundingBox(), description=await page.getByLabel('使用说明',{exact:true}).boundingBox();
+ expect(nameBox!.height).toBeLessThan(60);expect(description!.height).toBeLessThan(130);expect(description!.y-nameBox!.y).toBeLessThan(110);
+});
+test('conversation and revision allow custom versions but reject backwards versions',async({page})=>{
+ await page.goto('/');await page.locator('textarea').fill('把下面内容保存为 Skill：检查输入并整理评分。');await page.getByRole('button',{name:'发送',exact:true}).click();
+ const dialog=page.getByRole('dialog');await expect(dialog.getByLabel('版本号',{exact:true})).toHaveValue('1.0.0');
+ await dialog.getByLabel('Skill 名称',{exact:true}).fill('对话版本检查');await dialog.getByLabel('使用说明',{exact:true}).fill('检验自定义版本和旧版保留');await dialog.getByLabel('版本号',{exact:true}).fill('3.0.0');
+ await dialog.getByRole('button',{name:'确认保存 Skill',exact:true}).click();await expect(dialog).toHaveCount(0);
+ await page.goto('/#my-resources');await page.getByText('对话版本检查',{exact:true}).click();await page.getByRole('button',{name:'修改内容',exact:true}).click();
+ await page.getByLabel('修改要求').fill('新内容：增加输入校验步骤。');await page.getByRole('button',{name:'交给 Agent 修改',exact:true}).click();await page.getByRole('button',{name:'发送',exact:true}).click();
+ const confirm=page.getByRole('dialog',{name:'确认保存新版本'});await expect(confirm.getByLabel('版本号',{exact:true})).toHaveValue('3.0.1');
+ await confirm.getByLabel('版本号',{exact:true}).fill('2.0.0');await confirm.getByRole('button',{name:'保存新版本',exact:true}).click();await expect(confirm.getByRole('alert')).toContainText('高于当前版本');
+ await confirm.getByLabel('版本号',{exact:true}).fill('3.1.0');await confirm.getByRole('button',{name:'保存新版本',exact:true}).click();await expect(confirm).toHaveCount(0);
+ const data=await page.evaluate(()=>JSON.parse(localStorage.getItem('ailux-personal-resources-v1')!));expect(data.filter((r:any)=>r.name==='对话版本检查').map((r:any)=>r.versionLabel)).toEqual(['3.1.0','3.0.0']);
+});

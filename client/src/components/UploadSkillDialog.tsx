@@ -1,3 +1,4 @@
+import { normalizeVersionLabel } from "@/lib/skillVersions";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, FileText, Upload } from "lucide-react";
 import {
@@ -33,6 +34,7 @@ export function UploadSkillDialog({
   const t = (zh: string, en: string) => (lang === "zh" ? zh : en);
   const [parsed, setParsed] = useState<ParsedSkillPackage | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [versionLabel, setVersionLabel] = useState("1.0.0");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [edit, setEdit] = useState(false);
@@ -70,6 +72,7 @@ export function UploadSkillDialog({
     try {
       const result = await readSkillPackage(next);
       if (id !== generation.current) return;
+      setVersionLabel(String(result.source.frontmatter?.version ?? "1.0.0").replace(/^v/i, ""));
       setParsed(result);
       setFile(next);
       setName(result.name);
@@ -103,6 +106,7 @@ export function UploadSkillDialog({
       );
       return;
     }
+    try { normalizeVersionLabel(versionLabel); } catch (e) { setError((e as Error).message); return; }
     setSaving(true);
     setError("");
     const sourceId = crypto.randomUUID();
@@ -113,12 +117,13 @@ export function UploadSkillDialog({
         return;
       }
       addUserResource({
+        versionLabel: normalizeVersionLabel(versionLabel),
         kind: "tool",
         name: name.trim(),
         description: description.trim(),
         content: parsed.content,
         fileName: file.name,
-        sourcePackage: { ...parsed.source, id: sourceId },
+        sourcePackage: { ...parsed.source, id: sourceId, frontmatter: { ...parsed.source.frontmatter, version: normalizeVersionLabel(versionLabel) } },
         category: "个人资源",
         owner: "mine",
         permission: "private",
@@ -330,6 +335,7 @@ export function UploadSkillDialog({
                     </>
                   )}
                 </div>
+                <label className="flex flex-col gap-2 text-[12px] text-slate-600">{t("版本号", "Version")}<input aria-label={t("版本号", "Version")} value={versionLabel} onChange={e => { setVersionLabel(e.target.value); setError(""); }} maxLength={20} placeholder="1.0.0" className="h-10 w-full rounded-xl border border-slate-200 px-3 text-[13px] outline-none focus:border-[#848CFE]" /><span className="text-[11px] text-slate-400">{t("自动读取文件中的版本号；未声明时默认 1.0.0，可自行修改。", "Read from the file; defaults to 1.0.0 and can be changed.")}</span></label>
                 <details className="rounded-xl border border-slate-200 p-3">
                   <summary className="cursor-pointer text-[12px] font-medium text-slate-600">
                     {t(

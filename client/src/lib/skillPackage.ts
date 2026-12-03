@@ -254,7 +254,7 @@ export async function loadSkillSource(source: SkillSource): Promise<Blob> {
   } finally { db.close(); }
 }
 export type SkillAttachment = { path: string; file: File };
-export async function buildSkillPackage(skill: { name: string; description: string; content: string; sourcePackage?: SkillSource }, attachments: SkillAttachment[] = []) {
+export async function buildSkillPackage(skill: { name: string; description: string; content: string; versionLabel?: string; sourcePackage?: SkillSource }, attachments: SkillAttachment[] = []) {
   const files: Record<string, Uint8Array> = Object.create(null);
   let entryPath = "SKILL.md";
   if (skill.sourcePackage) {
@@ -268,16 +268,16 @@ export async function buildSkillPackage(skill: { name: string; description: stri
     if (/(?:^|\/)skill\.md$/i.test(path)) throw new Error("配套文件不能覆盖 Skill 入口。");
     files[path] = new Uint8Array(await attachment.file.arrayBuffer());
   }
-  files[entryPath] = new TextEncoder().encode(serializeSkillMarkdown({ ...skill, frontmatter: skill.sourcePackage?.frontmatter }));
+  files[entryPath] = new TextEncoder().encode(serializeSkillMarkdown({ ...skill, frontmatter: { ...skill.sourcePackage?.frontmatter, ...(skill.versionLabel ? { version: skill.versionLabel } : {}) } }));
   const packageFile = new File([zipSync(files).slice().buffer as ArrayBuffer], "skill.zip", { type: "application/zip" });
   const parsed = await readSkillPackage(packageFile);
   return { file: packageFile, parsed };
 }
-export async function downloadCurrentSkillPackage(skill: { name: string; description: string; content: string; sourcePackage?: SkillSource; version?: number }) {
+export async function downloadCurrentSkillPackage(skill: { name: string; description: string; content: string; sourcePackage?: SkillSource; versionLabel?: string; version?: number }) {
   const result = await buildSkillPackage(skill);
   const url = URL.createObjectURL(result.file);
   const link = document.createElement("a"); link.href = url;
-  link.download = skill.name.replace(/[\\/:*?"<>|]/g, "_") + "-v" + (skill.version ?? 1) + ".zip";
+  link.download = skill.name.replace(/[\\/:*?"<>|]/g, "_") + "-v" + (skill.versionLabel ?? skill.version ?? 1) + ".zip";
   link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 

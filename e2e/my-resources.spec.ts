@@ -71,7 +71,7 @@ test("upload starts with a file, readonly review, save, reuse, edit and delete",
     .getByRole("button", { name: "在 Agent 中调用", exact: true })
     .click();
   await expect(
-    page.getByText("已选择资源：个人结构检查 · v1", { exact: true })
+    page.getByText("已选择资源：个人结构检查 · v1.2.0", { exact: true })
   ).toBeVisible();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
@@ -170,7 +170,7 @@ test("ZIP includes attachments and source download survives refresh", async ({
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "下载 Skill 包 ↓", exact: true }).click();
   const download = await pending;
-  expect(download.suggestedFilename()).toBe("个人结构检查-v1.zip");
+  expect(download.suggestedFilename()).toBe("个人结构检查-v1.2.0.zip");
   const files = unzipSync(await readFile((await download.path())!));
   expect(strFromU8(files["my-skill/scripts/check.py"])).toBe("print('not executed')");
   expect(strFromU8(files["my-skill/references/params.json"])).toBe('{"count": 10}');

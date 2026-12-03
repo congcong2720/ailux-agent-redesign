@@ -1,3 +1,4 @@
+import { normalizeVersionLabel, compareVersionLabels, displaySkillVersion, suggestNextVersion } from "@/lib/skillVersions";
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import type { SkillSource } from "@/lib/skillPackage";
 
@@ -75,6 +76,8 @@ export type UserResource = {
   content?: string;
   revision?: number;
   version?: number;
+  versionLabel?: string;
+  sourceVersionLabel?: string;
   skillId?: string;
   previousVersionId?: string;
   imported?: boolean;
@@ -533,7 +536,7 @@ type ProjectContextType = {
   updateUserResource: (resourceId: string, updates: Partial<Pick<UserResource, "name" | "description" | "permission" | "sharedWith" | "content" | "fileName" | "sourcePackage">>) => void;
   deleteUserResource: (resourceId: string) => void;
   importUserResource: (resourceId: string) => UserResource;
-  saveUserResourceVersion: (base: UserResource, content: string, sourcePackage: SkillSource, changeSummary: string) => UserResource;
+  saveUserResourceVersion: (base: UserResource, content: string, sourcePackage: SkillSource, changeSummary: string, versionLabel?: string) => UserResource;
   agentPreferences: AgentPreference[];
   addAgentPreference: (preference: Omit<AgentPreference, "id" | "userId" | "updatedAt" | "status" | "version" | "referenceCount" | "recentReferences" | "versionHistory">) => AgentPreference;
   updateAgentPreference: (preferenceId: string, updates: Pick<AgentPreference, "title" | "content" | "scope" | "audience" | "projectId" | "priority" | "permission" | "tags" | "source">) => void;
@@ -686,8 +689,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     setUserResources(next);
   };
   const addUserResource = (resource: Omit<UserResource, "id" | "updatedAt">) => {
+    const versionLabel = normalizeVersionLabel(resource.versionLabel ?? "1.0.0");
     const id = `ur-${crypto.randomUUID()}`;
-    const nextResource: UserResource = { ...resource, id, skillId: resource.skillId ?? id, version: 1, revision: 1, updatedAt: new Date().toISOString().slice(0, 10) };
+    const nextResource: UserResource = { ...resource, id, skillId: resource.skillId ?? id, version: 1, versionLabel, revision: 1, updatedAt: new Date().toISOString().slice(0, 10) };
     persistResources([nextResource, ...currentResources()]);
     return nextResource;
   };
@@ -703,19 +707,23 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     if (!source) throw new Error("Skill is no longer available.");
     const existing = current.find(r => r.imported && r.sourceResourceId === source.id);
     if (existing) return existing;
-    const imported: UserResource = { ...source, id: `ur-${crypto.randomUUID()}`, owner: "shared", imported: true, sourceResourceId: source.id, sourceVersion: source.version ?? 1, version: source.version ?? 1, sourceName: source.name, updatedAt: new Date().toISOString().slice(0, 10), sharedWith: [] };
+    const imported: UserResource = { ...source, id: `ur-${crypto.randomUUID()}`, owner: "shared", imported: true, sourceResourceId: source.id, sourceVersion: source.version ?? 1, sourceVersionLabel: displaySkillVersion(source), versionLabel: displaySkillVersion(source), version: source.version ?? 1, sourceName: source.name, updatedAt: new Date().toISOString().slice(0, 10), sharedWith: [] };
     persistResources([imported, ...current]);
     return imported;
   };
-  const saveUserResourceVersion = (base: UserResource, content: string, sourcePackage: SkillSource, changeSummary: string) => {
+  const saveUserResourceVersion = (base: UserResource, content: string, sourcePackage: SkillSource, changeSummary: string, versionLabel?: string) => {
     const current = currentResources();
     const original = current.find(r => r.id === base.id);
     if (!original || (original.revision ?? 1) !== (base.revision ?? 1)) throw new Error("Skill changed. Reopen it before saving.");
+    const ownVersion = original.owner === "mine";
+    const label = normalizeVersionLabel(versionLabel ?? (ownVersion ? suggestNextVersion(original) : "1.0.0"));
+    if (ownVersion && compareVersionLabels(label, displaySkillVersion(original)) <= 0) throw new Error("新版本号需高于当前版本。");
     const family = original.skillId ?? original.id;
+    if (ownVersion && current.some(r => (r.skillId ?? r.id) === family && compareVersionLabels(displaySkillVersion(r), label) === 0 && !r.imported)) throw new Error("该版本号已存在，请使用新的版本号。");
     if (original.owner === "mine" && current.some(r => r.owner === "mine" && (r.skillId ?? r.id) === family && (r.version ?? 1) > (base.version ?? 1))) throw new Error("A newer version exists. Reopen it before saving.");
     const id = `ur-${crypto.randomUUID()}`;
     const own = original.owner === "mine";
-    const next: UserResource = { ...original, id, skillId: own ? family : id, version: own ? (original.version ?? 1) + 1 : 1, revision: 1, previousVersionId: own ? original.id : undefined, owner: "mine", imported: false, permission: "private", sharedWith: [], sourceResourceId: own ? original.sourceResourceId : original.sourceResourceId ?? original.id, sourceVersion: own ? original.sourceVersion : original.version ?? 1, sourceName: own ? original.sourceName : original.name, content, sourcePackage, fileName: sourcePackage.fileName, changeSummary, updatedAt: new Date().toISOString().slice(0, 10) };
+    const next: UserResource = { ...original, id, skillId: own ? family : id, version: own ? (original.version ?? 1) + 1 : 1, versionLabel: label, sourceVersionLabel: own ? original.sourceVersionLabel : displaySkillVersion(original), revision: 1, previousVersionId: own ? original.id : undefined, owner: "mine", imported: false, permission: "private", sharedWith: [], sourceResourceId: own ? original.sourceResourceId : original.sourceResourceId ?? original.id, sourceVersion: own ? original.sourceVersion : original.version ?? 1, sourceName: own ? original.sourceName : original.name, content, sourcePackage, fileName: sourcePackage.fileName, changeSummary, updatedAt: new Date().toISOString().slice(0, 10) };
     persistResources([next, ...current]);
     return next;
   };
