@@ -159,9 +159,11 @@ function spaDeepLinkFallback(): Plugin {
       if (!fs.existsSync(index)) return;
       fs.copyFileSync(index, path.join(outDir, "404.html"));
       fs.writeFileSync(path.join(outDir, ".nojekyll"), "");
-      const nested = path.join(outDir, "dispatch-monitor");
-      fs.mkdirSync(nested, { recursive: true });
-      fs.copyFileSync(index, path.join(nested, "index.html"));
+      for (const route of ["dispatch-monitor", "execution-monitor"]) {
+        const nested = path.join(outDir, route);
+        fs.mkdirSync(nested, { recursive: true });
+        fs.copyFileSync(index, path.join(nested, "index.html"));
+      }
     },
   };
 }

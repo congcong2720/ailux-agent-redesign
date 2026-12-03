@@ -12,6 +12,7 @@ import { ProjectProvider } from "./contexts/ProjectContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import DispatchMonitor from "./pages/DispatchMonitor";
 import Home from "./pages/Home";
+import ExecutionMonitor from "./pages/ExecutionMonitor";
 
 function Router() {
   const basePath = import.meta.env.BASE_URL === "/" ? undefined : import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -20,6 +21,8 @@ function Router() {
     <WouterRouter base={basePath}>
       <Switch>
         <Route path="/" component={Home} />
+        <Route path="/execution-monitor" component={ExecutionMonitor} />
+        <Route path="/execution-monitor/" component={ExecutionMonitor} />
         <Route path="/dispatch-monitor" component={DispatchMonitor} />
         <Route path="/dispatch-monitor/" component={DispatchMonitor} />
         <Route path="/404" component={NotFound} />
